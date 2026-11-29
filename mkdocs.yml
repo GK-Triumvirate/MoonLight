@@ -13,9 +13,9 @@ site_description: High-performance LED & DMX lighting control for ESP32 and beyo
 # domain: every existing link uses moonmodules.org/MoonLight/…, e.g. the
 # installer at /MoonLight/install/). Drives the sitemap, canonical <link> tags,
 # and the base for absolute URLs.
-site_url: https://moonmodules.org/MoonLight/
-repo_url: https://github.com/MoonModules/MoonLight
-repo_name: MoonModules/MoonLight
+site_url: https://gk-triumvirate.github.io/MoonLight/
+repo_url: https://github.com/GK-Triumvirate/MoonLight
+repo_name: GK-Triumvirate/MoonLight
 edit_uri: edit/main/docs/
 
 # Flat output (foo.md → foo.html), NOT MkDocs' default directory URLs
@@ -202,7 +202,7 @@ nav:
       # The web installer is a separate app deployed at /install/ (staged verbatim by the
       # release workflow, not built by MkDocs). A full URL (not a site-relative path) so
       # MkDocs treats it as the external resource it is.
-      - Web installer: https://moonmodules.org/MoonLight/install/
+      - Web installer: https://gk-triumvirate.github.io/MoonLight/install/
       # Answers to what people hit on a first run, each from someone's bench: the first hour's reader asks.
       - FAQ: reference/faq.md
       - Troubleshooting: reference/troubleshooting.md

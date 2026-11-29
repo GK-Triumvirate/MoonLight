@@ -43,7 +43,7 @@
 // The release feed the release workflow writes beside the installer on Pages: the releases Pages serves, newest first, in GitHub's release
 // shape trimmed to the fields read here. Pages answers any origin with a ten-minute max-age and a Last-Modified, so the browser's HTTP cache
 // decides when it is asked again, and then mostly as an empty 304; GitHub's API, with its 60 anonymous requests an hour per address, is not asked.
-const RELEASES_FEED = "https://moonmodules.org/MoonLight/install/releases.json";
+const RELEASES_FEED = "https://gk-triumvirate.github.io/MoonLight/install/releases.json";
 // How long the page reads the list it holds before it asks the feed again, answered or not: the feed's own max-age.
 const RELEASES_MAX_AGE_MS = 10 * 60 * 1000;
 
@@ -210,7 +210,7 @@ function releaseAsset(rel, name) {
 // A release asset's copy on the web installer's site under `base`, which serves it cross-origin where GitHub's own download does not; any
 // other address as given.
 function mirrorUrl(url, base) {
-    const m = /^https:\/\/github\.com\/MoonModules\/MoonLight\/releases\/download\/([^/]+)\/([^/]+)$/.exec(url || "");
+    const m = /^https:\/\/github\.com\/(?:GK-Triumvirate|MoonModules)\/MoonLight\/releases\/download\/([^/]+)\/([^/]+)$/.exec(url || "");
     return m ? `${base}releases/${m[1]}/${m[2]}` : url;
 }
 

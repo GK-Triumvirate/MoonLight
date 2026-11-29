@@ -31,7 +31,7 @@ test("the list is read from the release feed on Pages, and an opened view asks p
     log.asked.length = 0;
     const releases = await loadReleases({ revalidate: true });
     assert.equal(latestStable(releases)?.tag_name, "v7.0.0");
-    assert.equal(log.asked[0].url, "https://moonmodules.org/MoonLight/install/releases.json");
+    assert.equal(log.asked[0].url, "https://gk-triumvirate.github.io/MoonLight/install/releases.json");
     assert.deepEqual(log.asked[0].opts, { cache: "no-cache" });
 });
 

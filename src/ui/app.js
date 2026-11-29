@@ -6086,7 +6086,7 @@ function setupUpdateBadge() {
     badge.addEventListener("click", () => {
         if (badge.dataset.byhand) {
             const tag = badge.dataset.tag || "latest";
-            window.open(`https://github.com/MoonModules/MoonLight/releases/tag/${tag}`, "_blank",
+            window.open(`https://github.com/GK-Triumvirate/MoonLight/releases/tag/${tag}`, "_blank",
                         "noopener");
             return;
         }
