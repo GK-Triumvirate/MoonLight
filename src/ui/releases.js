@@ -61,7 +61,7 @@ export function channelUpdate(dev, releases) {
 }
 
 // The web installer's Pages site, which serves its files cross-origin where GitHub's own downloads do not.
-export const INSTALLER_URL = "https://moonmodules.org/MoonLight/install/";
+export const INSTALLER_URL = "https://gk-triumvirate.github.io/MoonLight/install/";
 
 // A release image the browser downloads for a board lacking TLS, from the installer's Pages copy, since GitHub's own asset refuses a
 // cross-origin read; `signal` cancels it.
