@@ -253,7 +253,7 @@ test("a WLED offers Update to MoonLight for a chip MoonLight builds for, its mig
     assert.equal(wledChip({ arch: "esp32-p4" }), "esp32p4");
     assert.equal(wledChip({ arch: "esp8266" }), null, "a chip MoonLight does not build for");
     assert.equal(wledChip({}), null);
-    assert.equal(migrateImageUrl("latest", "esp32"), "https://moonmodules.org/MoonLight/install/releases/latest/shared-migrate-esp32.bin");
+    assert.equal(migrateImageUrl("latest", "esp32"), "https://gk-triumvirate.github.io/MoonLight/install/releases/latest/shared-migrate-esp32.bin");
     assert.equal(wledFamily({ e32model: "ESP32-P4 rev.301" }, "esp32p4"), "esp32p4rev3", "a P4 from revision 3 takes its own image");
     assert.equal(wledFamily({ e32model: "ESP32-P4 rev.103" }, "esp32p4"), "esp32p4", "a revision-1 P4 takes the chip's");
     assert.equal(wledFamily({}, "esp32p4"), "esp32p4", "no chip model: the chip's image, which a revision-3 P4 refuses unwritten");

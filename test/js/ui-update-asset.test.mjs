@@ -64,8 +64,10 @@ test("a MoonBase behind its app takes the image its app's release carries for th
 
 test("a release asset is fetched from the installer's mirror, which serves it cross-origin; any other address as given", () => {
     const gh = "https://github.com/MoonModules/MoonLight/releases/download/v7.0.0/firmware-esp32-v7.0.0.bin";
+    const forkGh = "https://github.com/GK-Triumvirate/MoonLight/releases/download/latest/moonlight-esp32s3-qspi-v7.2.0.bin";
     assert.equal(mirrorUrl(gh, "https://moonmodules.org/MoonLight/install/"), "https://moonmodules.org/MoonLight/install/releases/v7.0.0/firmware-esp32-v7.0.0.bin");
     assert.equal(mirrorUrl(gh, "./"), "./releases/v7.0.0/firmware-esp32-v7.0.0.bin");
+    assert.equal(mirrorUrl(forkGh, "./"), "./releases/latest/moonlight-esp32s3-qspi-v7.2.0.bin");
     assert.equal(mirrorUrl("https://example.com/x.bin", "./"), "https://example.com/x.bin");
 });
 

@@ -26,10 +26,10 @@
 namespace mm {
 
 /// Where this project's releases live, tried FIRST so a device needs no redirect.
-constexpr const char* kReleaseRepo = "MoonModules/MoonLight";
+constexpr const char* kReleaseRepo = "GK-Triumvirate/MoonLight";
 
-/// The repository's earlier name, which GitHub redirects, tried where the address above does not answer: one repository in both constants leaves a device nowhere to look.
-constexpr const char* kFallbackRepo = "MoonModules/projectMM";
+/// Upstream repository tried where the fork address above does not answer.
+constexpr const char* kFallbackRepo = "MoonModules/MoonLight";
 
 /// The first word of a release's app image names, `moonlight-<firmware>-v<version>.bin`, which a device reports so a client names the image it updates from (an older device asks for `firmware-`, which the release keeps for it).
 constexpr const char* kReleaseAssetPrefix = "moonlight";
