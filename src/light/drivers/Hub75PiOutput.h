@@ -19,7 +19,7 @@ namespace mm {
 ///
 /// **The layout sets the geometry.** `panelRows` and `panelCols` are one panel's, `panelsPerLane` the panels in series on one lane, all settings of the driver, and the layout's lights, cut into whole panels, are the panels; the lanes driven at once follow, bounded by the board's three.
 ///
-/// The subclass names its seam: the panel's timing, the call that opens the engine, the one that feeds it, the one that closes it, and the controls only that engine has. While the panels run it shows their rate and failing submits (@xref{running|Running}). The ESP32 bus output has no panel geometry and inherits none of this.
+/// The subclass names its seam: the panel's timing, the call that opens the engine, the one that feeds it, the one that closes it, and the controls only that engine has. While the panels run it shows their rate and failing submits (@xref{running|Running}).
 ///
 /// **The wiring is fixed,** the active 3-channel board's: three lanes of HUB75 data lines on the Pi's header, each lane up to 32 panels in series, so the card carries no pin controls and no wiring row.
 ///
@@ -68,18 +68,11 @@ public:
         const uint8_t bits = owner_->bitDepth;
 
         // The layout sets the geometry: its lights, cut into whole panels, are the panels, and the card's panels per lane divide them into lanes.
-        const uint32_t perPanel = static_cast<uint32_t>(owner_->panelRows) * owner_->panelCols;
-        const uint32_t layoutLights = layer() ? layer()->physicalLightCount() : 0;
-        const uint32_t panels = perPanel ? layoutLights / perPanel : 0;
         char board[16];
         std::snprintf(board, sizeof(board), "Pi %s", label_);
-        const CardGeometry geometry{panelSpec(bits), owner_->panelsPerLane, kParallelMax, board};
-        const GeometryFit fit = checkGeometry(panels, owner_->panelsPerLane, kParallelMax);
-        message_[0] = '\0';
-        if (fit != GeometryFit::Ok) {
-            geometryMessage(fit, panels, geometry, message_, sizeof(message_));
+        uint32_t panels = 0, layoutLights = 0;
+        if (!fitLayoutPanels(panels, layoutLights, panelSpec(bits), kParallelMax, board, message_, sizeof(message_)))
             return message_;
-        }
         derivedParallel_ = static_cast<uint8_t>(panels / owner_->panelsPerLane);
 
         if (!openSeam(canvasW_, canvasH_)) {
@@ -159,15 +152,6 @@ protected:
     /// The lane canvas is `owner`'s memory, counted in its readout and freed on its release; `label` names the seam in the status and its warnings ("PIO", "GPIO").
     Hub75PiOutput(MoonModule& owner, const char* label) : label_(label), canvas_(owner) {}
 
-    /// Whether `name` is in `list`, for the controls that reopen the panels.
-    template <size_t N>
-    static bool isOneOf(const char* name, const char* const (&list)[N]) {
-        for (const char* n : list) {
-            if (std::strcmp(name, n) == 0) return true;
-        }
-        return false;
-    }
-
     /// Fill the options the seam takes: the panel, the lanes the layout decides in open(), the depth and the clock edge.
     template <class Options>
     void fillOptions(Options& o) const {
@@ -210,9 +194,6 @@ protected:
     virtual void push(const uint8_t* rgb) MM_NONBLOCKING = 0;
 
 private:
-    /// The layer the driver draws from.
-    Layer* layer() const { return owner_->drivenLayer(); }
-
     /// The canvas's pixels, one light each, whether or not the panels are open.
     size_t canvasLights() const MM_NONBLOCKING { return static_cast<size_t>(canvasW_) * canvasH_; }
 
@@ -220,12 +201,7 @@ private:
     void warnFit(uint32_t layoutLights) {
         detail::Text t{message_, sizeof(message_)};
         if (const char* seam = seamWarning()) t.add("%s", seam);
-        if (layoutLights != lights())
-            t.add("%slayout %u lights, panels %u", t.n ? "; " : "", static_cast<unsigned>(layoutLights), static_cast<unsigned>(lights()));
-        const uint32_t off = offPanel();
-        if (off != PanelWalk::kNone)
-            t.add("%sthe layout's panel %u does not run in plain rows of %u: lay the panels out in cabling order, each in plain rows with snake off",
-                  t.n ? "; " : "", static_cast<unsigned>(off + 1), static_cast<unsigned>(placed_.cols));
+        appendFitWarnings(t, layoutLights, lights(), placed_.rows, placed_.cols);
         baseLen_ = t.n < sizeof(message_) ? t.n : sizeof(message_) - 1;
     }
 
@@ -246,20 +222,6 @@ private:
         const size_t room = sizeof(message_) - baseLen_;
         if (stalled) mm::formatTo(at, room, "%sthe %s is stalled: a submit has not returned, and the panels hold their last frame", sep, label_);
         else if (failing) mm::formatTo(at, room, "%sthe %s is failing: %u submits failed since it opened, and the panels may be dark", sep, label_, static_cast<unsigned>(errors));
-    }
-
-    /// The first driven panel, counted from 0, whose lights leave plain rows, or PanelWalk::kNone; lights past the last whole panel are the count's.
-    uint32_t offPanel() const {
-        Layouts* layouts = layer() ? layer()->layouts() : nullptr;
-        if (!layouts) return PanelWalk::kNone;
-        struct Driven { PanelWalk walk; size_t lights; };
-        Driven driven{PanelWalk(placed_.rows, placed_.cols), lights()};
-        layouts->placeLights(CoordSink{[](void* c, nrOfLightsType i, lengthType x, lengthType y, lengthType) {
-                                           auto* d = static_cast<Driven*>(c);
-                                           if (i < d->lights) d->walk.light(i, x, y);
-                                       },
-                                       nullptr, &driven});
-        return driven.walk.firstOffPanel();
     }
 
     /// Copy the corrected frame onto the canvas a panel row at a time: a panel's row is contiguous in both, so each row is one blit (@xref{the-lane-canvas}).

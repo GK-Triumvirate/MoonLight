@@ -217,12 +217,16 @@ TEST_CASE("Hub75Driver on an earlier Pi keeps the GPIO output when the engine re
     CHECK(bench->driver.hwBlock() == mm::LedHwBlock::None);
 }
 
-TEST_CASE("Hub75Driver on another host takes the bus output and its own refusal, the Pi settings hidden and kept") {
+TEST_CASE("Hub75Driver on another host takes the bus output and its own refusal, the Pi-only clock settings hidden and kept") {
     mm::MachineGuard other(mm::platform::Machine::Other);
     auto booted = std::make_unique<Booted>();
     CHECK(booted->driver->outputForTest()->hwBlock() != mm::LedHwBlock::PiHeader);
     REQUIRE(booted->apply(kSavedPioCard));
-    for (const char* name : {"rows", "cols", "panelsPerLane", "pixelClock", "latchBlank"}) {
+    for (const char* name : {"rows", "cols", "panelsPerLane"}) {
+        CAPTURE(name);
+        CHECK(mm::isVisible(*booted->driver, name));
+    }
+    for (const char* name : {"pixelClock", "latchBlank"}) {
         CAPTURE(name);
         CHECK(mm::isHidden(*booted->driver, name));
     }

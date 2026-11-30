@@ -66,13 +66,11 @@ public:
     /// The wire format and the geometry need the bus reopened.
     bool affectsPrepare(const char* name) const override {
         static const char* const kReopen[] = {
+            "rows", "cols", "panelsPerLane",
             "r1", "g1", "b1", "r2", "g2", "b2", "a", "b", "c", "d", "e",
             "clk", "lat", "oe", "scanRate", "bitDepth", "board", "clockEdge",
         };
-        for (const char* n : kReopen) {
-            if (std::strcmp(name, n) == 0) return true;
-        }
-        return false;
+        return isOneOf(name, kReopen);
     }
 
     /// The planes the ESP32 port takes, which the control bounds.
@@ -86,6 +84,16 @@ public:
 
     /// Build the geometry, refuse an unusable line, then init the bus and arm the continuous scan.
     const char* open(uint16_t width, uint16_t height) override {
+        message_[0] = '\0';
+        const bool chained = owner_->panelsPerLane > 1;
+        uint32_t layoutLights = layer() ? layer()->physicalLightCount() : static_cast<uint32_t>(width) * height;
+        if (chained) {
+            uint32_t panels = 0;
+            if (!fitLayoutPanels(panels, layoutLights, busPanelSpec(owner_->bitDepth), 1, "ESP32 HUB75",
+                                 message_, sizeof(message_)))
+                return message_;
+        }
+
         geo_ = geometry(width, height);
         if (!geo_.valid()) {
             // Name WHICH constraint failed: the scan rate is nearly always the wrong one.
@@ -95,52 +103,22 @@ public:
         }
 
         // Routing I/O onto a flash or PSRAM pin resets the chip with no panic naming anything.
-        {
-            const char* role = nullptr;
-            const char* why = nullptr;
-            const int8_t bad = unusableLine(role, why);
-            if (bad >= 0) {
-                std::snprintf(status_, sizeof(status_), "%s on GPIO %d %s",
-                              role, static_cast<int>(bad), why);
-                return status_;
-            }
-        }
+        if (const char* badPin = checkPins()) return badPin;
 
         // The frame takes internal RAM down to the floor WiFi and the web UI need, at the deepest depth that fits: @xref{the-frame-steps-its-depth-down-to-fit}.
         const uint8_t asked = geo_.bitDepth;
-        const uint8_t fits = hub75DepthFitting(geo_, frameBudget(static_cast<size_t>(width) * height * 3));
+        const uint8_t fits = hub75DepthFitting(geo_, frameBudget(lights() * 3));
         if (fits == 0) {
             std::snprintf(status_, sizeof(status_), "%ux%u: internal RAM too short even at 2-bit", geo_.width, geo_.height);
             return status_;
         }
         geo_.bitDepth = fits;
 
-        const Hub75Settings& settings = *owner_;
-        platform::Hub75Pins pins;
-        pins.r1 = toPin(settings.r1); pins.g1 = toPin(settings.g1); pins.b1 = toPin(settings.b1);
-        pins.r2 = toPin(settings.r2); pins.g2 = toPin(settings.g2); pins.b2 = toPin(settings.b2);
-        pins.a = toPin(settings.addrA); pins.b = toPin(settings.addrB); pins.c = toPin(settings.addrC);
-        pins.d = toPin(settings.addrD); pins.e = toPin(settings.addrE);
-        pins.clk = toPin(settings.clk); pins.lat = toPin(settings.lat); pins.oe = toPin(settings.oe);
-        pins.clkFalling = settings.clockEdgeSel == Hub75Settings::kEdgeFalling;
-
-        if (!platform::hub75Init(hub_, settings.selectedBackend(), pins, geo_.width, geo_.height,
-                                 geo_.scanRate, geo_.bitDepth)) {
-            const char* why = platform::hub75LastError();
-            return why ? why : "HUB75 init failed";
-        }
-        if (!platform::hub75Start(hub_)) {
-            const char* why = platform::hub75LastError();
-            platform::hub75Deinit(hub_);
-            return why ? why : "the panel scan would not start";
-        }
+        if (const char* err = startBus()) return err;
         std::snprintf(status_, sizeof(status_), "%ux%u, 1/%u scan, %u-bit (%s)",
                       geo_.width, geo_.height, geo_.scanRate, geo_.bitDepth,
                       platform::hub75Backend(hub_));
-        warning_[0] = '\0';
-        if (fits < asked)
-            std::snprintf(warning_, sizeof(warning_), "running %u-bit: %u-bit leaves too little internal RAM for WiFi and the web UI",
-                          fits, asked);
+        buildWarnings(asked, fits, layoutLights);
         dmaBytes_ = geo_.frameBytes();   // the encoded frame the scan's DMA reads
         return nullptr;
     }
@@ -155,10 +133,10 @@ public:
         return static_cast<uint8_t>(lastRefresh_ <= kFlickerHz ? 0 : (lastRefresh_ - kFlickerHz) * 100u / lastRefresh_);
     }
 
-    /// The depth the panel runs below the one asked for, when the frame stepped down to fit internal RAM; null at the asked depth.
-    const char* warning() const MM_NONBLOCKING override { return warning_[0] ? warning_ : nullptr; }
+    /// What degrades the running panel: a depth step-down, a light count mismatch, or a panel leaving plain rows; null while healthy.
+    const char* warning() const MM_NONBLOCKING override { return message_[0] ? message_ : nullptr; }
 
-    /// The layout's box, one light per panel pixel.
+    /// The driven chain's pixels, one light per panel pixel.
     size_t lights() const MM_NONBLOCKING override {
         return static_cast<size_t>(geo_.width) * geo_.height;
     }
@@ -179,7 +157,7 @@ public:
     }
 
     /// Stop the scan and release the panel's peripheral.
-    void close() override { platform::hub75Deinit(hub_); dmaBytes_ = 0; lastRefresh_ = 0xFFFF; warning_[0] = '\0'; }   // a stopped panel measures no refresh
+    void close() override { platform::hub75Deinit(hub_); dmaBytes_ = 0; lastRefresh_ = 0xFFFF; message_[0] = '\0'; }   // a stopped panel measures no refresh
 
     /// The block the selected backend drives, as the select names it, since claiming the wrong one frees a live block and holds a free one.
     LedHwBlock hwBlock() const override {
@@ -209,11 +187,78 @@ private:
         return block != 0 && block < room ? block : room;
     }
 
-    /// The bit-plane geometry for a layout of `width` by `height` at the selected scan and depth.
+    /// Check all wired lines against flash, PSRAM and input-only pads; null when every line is usable.
+    const char* checkPins() {
+        const char* role = nullptr;
+        const char* why = nullptr;
+        const int8_t bad = unusableLine(role, why);
+        if (bad < 0) return nullptr;
+        std::snprintf(status_, sizeof(status_), "%s on GPIO %d %s", role, static_cast<int>(bad), why);
+        return status_;
+    }
+
+    /// Pack the driver's pin settings into the platform's Hub75Pins struct.
+    platform::Hub75Pins buildPins() const {
+        const Hub75Settings& s = *owner_;
+        platform::Hub75Pins pins;
+        pins.r1 = toPin(s.r1); pins.g1 = toPin(s.g1); pins.b1 = toPin(s.b1);
+        pins.r2 = toPin(s.r2); pins.g2 = toPin(s.g2); pins.b2 = toPin(s.b2);
+        pins.a = toPin(s.addrA); pins.b = toPin(s.addrB); pins.c = toPin(s.addrC);
+        pins.d = toPin(s.addrD); pins.e = toPin(s.addrE);
+        pins.clk = toPin(s.clk); pins.lat = toPin(s.lat); pins.oe = toPin(s.oe);
+        pins.clkFalling = s.clockEdgeSel == Hub75Settings::kEdgeFalling;
+        return pins;
+    }
+
+    /// Initialize and start the platform HUB75 peripheral for `geo_`; null on success, else error text.
+    const char* startBus() {
+        const platform::Hub75Pins pins = buildPins();
+        if (!platform::hub75Init(hub_, owner_->selectedBackend(), pins, geo_.width, geo_.height,
+                                 geo_.scanRate, geo_.bitDepth)) {
+            const char* why = platform::hub75LastError();
+            return why ? why : "HUB75 init failed";
+        }
+        if (!platform::hub75Start(hub_)) {
+            const char* why = platform::hub75LastError();
+            platform::hub75Deinit(hub_);
+            return why ? why : "the panel scan would not start";
+        }
+        return nullptr;
+    }
+
+    /// One panel's clocking spec for the fit refusal's arrangement text.
+    PanelSpec busPanelSpec(uint8_t bits) const {
+        const uint8_t scan = Hub75Settings::kScanRates[owner_->scanSel < Hub75Settings::kScanCount ? owner_->scanSel : 0];
+        PanelSpec panel{owner_->panelRows, owner_->panelCols, scan, bits, 0, 1000, 0};
+        const uint16_t pairs = scan ? static_cast<uint16_t>(owner_->panelRows / scan / 2) : 1;
+        panel.pairs = pairs ? static_cast<uint8_t>(pairs) : 1;
+        panel.encoderHold = true;
+        return panel;
+    }
+
+    /// Format any active warnings: depth step-down, chained light-count mismatch, and plain-rows panel walk.
+    void buildWarnings(uint8_t asked, uint8_t fits, uint32_t layoutLights) {
+        detail::Text t{message_, sizeof(message_)};
+        if (fits < asked)
+            t.add("running %u-bit: %u-bit leaves too little internal RAM for WiFi and the web UI", fits, asked);
+        const bool chained = geo_.panelCols != 0;
+        const uint16_t panelCols = chained ? geo_.panelCols : geo_.width;
+        appendFitWarnings(t, chained ? layoutLights : static_cast<uint32_t>(lights()), lights(), geo_.height, panelCols);
+    }
+
+    /// The bit-plane geometry for a layout of `width` by `height`, or the chained lane when `panelsPerLane > 1`.
     Hub75Geometry geometry(uint16_t width, uint16_t height) const {
         Hub75Geometry g;
-        g.width = width;
-        g.height = height;
+        if (owner_->panelsPerLane > 1) {
+            const uint32_t chainW = static_cast<uint32_t>(owner_->panelCols) * owner_->panelsPerLane;
+            g.width = chainW <= 0xFFFFu ? static_cast<uint16_t>(chainW) : 0;
+            g.height = owner_->panelRows;
+            g.panelCols = owner_->panelCols;
+        } else {
+            g.width = width;
+            g.height = height;
+            g.panelCols = 0;
+        }
         g.scanRate = Hub75Settings::kScanRates[owner_->scanSel < Hub75Settings::kScanCount ? owner_->scanSel : 0];
         g.bitDepth = owner_->bitDepth;
         return g;
@@ -353,7 +398,7 @@ private:
     static constexpr uint16_t kFlickerHz = 100;   ///< the refresh under which an LED's PWM reads as flicker to the eye
     uint16_t lastRefresh_ = 0xFFFF;      // 0xFFFF, so the first real 0 still publishes
     char status_[64] = {};
-    char warning_[96] = {};                        ///< the stepped-down depth, empty at the asked depth
+    char message_[kGeometryMessageMax] = {};       ///< fit refusal, depth step-down, or layout warnings
     char refreshStr_[16] = {};
 };
 

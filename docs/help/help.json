@@ -4332,13 +4332,13 @@
      "line": "The profile name an older config saved, read once and then emptied."
     },
     "rows": {
-     "line": "The rows of one panel on a Raspberry Pi's header."
+     "line": "The rows of one HUB75 panel."
     },
     "cols": {
-     "line": "The columns of one panel on a Raspberry Pi's header."
+     "line": "The columns of one HUB75 panel."
     },
     "panelsPerLane": {
-     "line": "Panels in series on one lane of a Pi's header; hzeller's `--led-chain` is the same."
+     "line": "Panels in series on one lane; hzeller's `--led-chain` is the same."
     },
     "pixelClock": {
      "line": "The Pi's pixel clock in kHz; 10,000 is 10 MHz."

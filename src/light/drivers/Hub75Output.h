@@ -2,19 +2,21 @@
 
 /// The HUB75 driver's two seams: the settings an output reads from its driver, and the output that takes the corrected frame to the panel.
 
+#include <cstring>
 #include <optional>   // headroom: a measured share, or none
 #include <cstddef>
 #include <cstdint>
 #include "core/module/Control.h"          // ControlList: an output appends its own controls into the driver's list
 #include "core/module/MoonModule.h"       // MoonModule::FixedPin: the lines an output reports to the pin map
+#include "light/drivers/Hub75Fit.h"       // checkGeometry, geometryMessage, PanelWalk: shared panel fit and walk checks
 #include "light/drivers/LedPeripheral.h"  // LedHwBlock: the sibling claim guard's vocabulary
-#include "platform/nonblocking.h"        // MM_NONBLOCKING
-#include "platform/Hub75Pio.h"           // Hub75PioOptions: the defaults of the Pi output's settings
-#include "platform/platform_leds.h"   // Hub75Backend
+#include "light/layers/Layer.h"           // Layer: the layout's lights, cut into panels
+#include "light/layouts/Layouts.h"        // Layouts: light coordinates for the plain-rows check
+#include "platform/nonblocking.h"         // MM_NONBLOCKING
+#include "platform/Hub75Pio.h"            // Hub75PioOptions: the defaults of the Pi output's settings
+#include "platform/platform_leds.h"       // Hub75Backend
 
 namespace mm {
-
-class Layer;   // the layout's lights, which the Pi output cuts into panels
 
 /// The color depths an output drives, in bit planes.
 struct DepthRange {
@@ -24,7 +26,7 @@ struct DepthRange {
 
 /// The settings an output reads from its driver, the backend the `peripheral` select names, and the layer the driver draws from.
 ///
-/// The settings live on the driver; the output binds them into the driver's card. The Pi output's panel and clock settings live here too, so a saved card keeps them through a boot where the PIO is not offered.
+/// The settings live on the driver; the output binds them into the driver's card. The panel and clock settings live here too, so a saved card keeps them across boots and outputs.
 class Hub75Settings {
 public:
     /// The board's wiring: picking one fills the fourteen pins, Custom keeps yours.
@@ -68,11 +70,11 @@ public:
 
     /// The seam's own defaults, the one home every Pi setting below starts from.
     static constexpr platform::Hub75PioOptions kPiDefaults{};
-    /// The rows of one panel on a Raspberry Pi's header.
+    /// The rows of one HUB75 panel.
     uint8_t panelRows = kPiDefaults.rows;
-    /// The columns of one panel on a Raspberry Pi's header.
+    /// The columns of one HUB75 panel.
     uint16_t panelCols = kPiDefaults.cols;
-    /// Panels in series on one lane of a Pi's header; hzeller's `--led-chain` is the same.
+    /// Panels in series on one lane; hzeller's `--led-chain` is the same.
     uint8_t panelsPerLane = kPiDefaults.panelsPerLane;
     /// The Pi's pixel clock in kHz; 10,000 is 10 MHz.
     uint16_t pixelClockKhz = static_cast<uint16_t>(kPiDefaults.pixelClockHz / 1000);
@@ -139,6 +141,58 @@ public:
     virtual uint8_t fixedPins(MoonModule::FixedPin* out, uint8_t max) const = 0;
 
 protected:
+    /// Whether `name` is in `list`, for the controls that reopen the panels.
+    template <size_t N>
+    static bool isOneOf(const char* name, const char* const (&list)[N]) {
+        for (const char* n : list) {
+            if (std::strcmp(name, n) == 0) return true;
+        }
+        return false;
+    }
+
+    /// The layer the driver draws from.
+    Layer* layer() const { return owner_->drivenLayer(); }
+
+    /// Cut the driven layout into whole panels of `panelRows` by `panelCols` and check they cable into lanes of `panelsPerLane` on at most `maxLanes` lanes; formats `message` and returns false on refusal.
+    bool fitLayoutPanels(uint32_t& outPanels, uint32_t& outLayoutLights, const PanelSpec& spec,
+                         uint8_t maxLanes, const char* board, char* message, size_t cap) const {
+        const uint32_t perPanel = static_cast<uint32_t>(owner_->panelRows) * owner_->panelCols;
+        outLayoutLights = layer() ? layer()->physicalLightCount() : 0;
+        outPanels = perPanel ? outLayoutLights / perPanel : 0;
+        const CardGeometry geometry{spec, owner_->panelsPerLane, maxLanes, board};
+        const GeometryFit fit = checkGeometry(outPanels, owner_->panelsPerLane, maxLanes);
+        if (cap) message[0] = '\0';
+        if (fit == GeometryFit::Ok) return true;
+        geometryMessage(fit, outPanels, geometry, message, cap);
+        return false;
+    }
+
+    /// The first driven panel, counted from 0, whose lights leave plain rows, or PanelWalk::kNone; lights past the last whole panel are the count's.
+    uint32_t offPanel(uint16_t panelRows, uint16_t panelCols, size_t drivenLights) const {
+        Layouts* layouts = layer() ? layer()->layouts() : nullptr;
+        if (!layouts) return PanelWalk::kNone;
+        struct Driven { PanelWalk walk; size_t lights; };
+        Driven driven{PanelWalk(panelRows, panelCols), drivenLights};
+        layouts->placeLights(CoordSink{[](void* c, nrOfLightsType i, lengthType x, lengthType y, lengthType) {
+                                           auto* d = static_cast<Driven*>(c);
+                                           if (i < d->lights) d->walk.light(i, x, y);
+                                       },
+                                       nullptr, &driven});
+        return driven.walk.firstOffPanel();
+    }
+
+    /// Append layout light-count mismatch and plain-rows walk warnings onto `t`, joined with "; ".
+    void appendFitWarnings(detail::Text& t, uint32_t layoutLights, size_t drivenLights,
+                           uint16_t panelRows, uint16_t panelCols) const {
+        if (layoutLights != drivenLights)
+            t.add("%slayout %u lights, panels %u", t.n ? "; " : "",
+                  static_cast<unsigned>(layoutLights), static_cast<unsigned>(drivenLights));
+        const uint32_t off = offPanel(panelRows, panelCols, drivenLights);
+        if (off != PanelWalk::kNone)
+            t.add("%sthe layout's panel %u does not run in plain rows of %u: lay the panels out in cabling order, each in plain rows with snake off",
+                  t.n ? "; " : "", static_cast<unsigned>(off + 1), static_cast<unsigned>(panelCols));
+    }
+
     Hub75Settings* owner_ = nullptr;   ///< the driver, bound by its constructor
 };
 
