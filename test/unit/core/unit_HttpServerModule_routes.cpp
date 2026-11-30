@@ -395,3 +395,48 @@ TEST_CASE("a receivers text carries the boards the device list knows among its e
 TEST_CASE("a receivers text naming no board the device list knows carries an empty known") {
     CHECK(stateWithReceivers("10.0.0.9").find(R"("known":{})") != std::string::npos);
 }
+
+namespace {
+
+/// Minimal editable list module whose `affectsPrepare` flag is selectable, counting prepare sweeps.
+struct ListProbe : public mm::MoonModule, public mm::ListSource {
+    bool reshapes = false;
+    int prepares = 0;
+    uint32_t rows = 0;
+    void defineControls() override { controls_.addList("items", *this); }
+    bool affectsPrepare(const char*) const override { return reshapes; }
+    void prepare() override { prepares++; }
+    bool isEditableList() const override { return true; }
+    mm::ListRow listRowCount() const override { return static_cast<mm::ListRow>(rows); }
+    void writeListRow(mm::JsonSink& sink, mm::ListRow row) const override { sink.appendf("{\"id\":%u}", static_cast<unsigned>(row + 1)); }
+    bool addListRow(uint32_t& outId) override { outId = ++rows; return true; }
+};
+
+}  // namespace
+
+TEST_CASE("editable list mutations request a prepare sweep only when the control affectsPrepare") {
+    RackServer server;
+    auto* reshaping = new ListProbe();
+    reshaping->setName("LayoutList");
+    reshaping->reshapes = true;
+    auto* passive = new ListProbe();
+    passive->setName("PassiveList");
+    passive->reshapes = false;
+    server.rack->addChild(reshaping);
+    server.rack->addChild(passive);
+    reshaping->rebuildControls();
+    passive->rebuildControls();
+    server.s.prepareTree();
+    reshaping->prepares = 0;
+    passive->prepares = 0;
+
+    REQUIRE(request(server.http, withBody("POST /api/list/PassiveList/items", "")).find("200 OK") != std::string::npos);
+    server.s.tick();
+    CHECK(passive->prepares == 0);
+    CHECK(reshaping->prepares == 0);
+
+    REQUIRE(request(server.http, withBody("POST /api/list/LayoutList/items", "")).find("200 OK") != std::string::npos);
+    server.s.tick();
+    CHECK(reshaping->prepares == 1);
+}
+
