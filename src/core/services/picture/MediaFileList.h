@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/module/Control.h"   // ControlList: the playback controls the recorded sources publish
 #include "core/services/picture/PictureSource.h"
 #include "core/util/ScratchBuffer.h"
 
@@ -43,7 +44,7 @@ public:
     bool needsScan() const { return !scanned_ || !fileNames_; }
     /// Return the number of files stored in the list.
     uint8_t count() const { return fileCount_; }
-    /// Return true when a scan hit `kMaxFiles` and skipped additional entries.
+    /// Return true when a scan left an entry out: a name or path of `kPathCap` bytes or more, or more folders and matching files in one folder than a scan level holds.
     bool skipped() const { return scanSkipped_; }
     /// Return the full path at `index`, or nullptr when out of range.
     const char* path(uint8_t index) const;
@@ -54,8 +55,6 @@ public:
     static const char* baseName(const char* path);
     /// Case-insensitive extension check (e.g. `hasExtension(path, ".mp4")`).
     static bool hasExtension(const char* path, const char* ext);
-    /// Register file selector plus speed, loop, and paused controls for a local media source.
-    void addPlaybackControls(ControlList& controls, uint8_t& fileIndex, uint16_t& speed, bool& loop, bool& paused);
     /// Return true when `controlName` is a live playback knob (speed, loop, or paused).
     static bool isPlaybackControl(const char* controlName);
     /// ByteSource read callback forwarding to `platform::fsReadStreamRead`.
@@ -106,7 +105,7 @@ struct MediaClock {
         if (targetMediaMs <= mediaMs_) return 0;
         const uint64_t remMedia = targetMediaMs - mediaMs_;
         const uint32_t spd = speedPct >= 10u ? speedPct : 10u;
-        const uint64_t wait = (remMedia * 100u + spd - 1u) / spd;
+        const uint64_t wait = (remMedia * 100u - accumRem_ + spd - 1u) / spd;   // less the fraction of a media millisecond the clock already holds
         return wait < maxWaitMs ? static_cast<uint32_t>(wait) : maxWaitMs;
     }
 
@@ -121,13 +120,14 @@ struct PlaybackKnobs {
     /// Worker lifecycle states mirrored to the main thread for status display.
     enum State : uint8_t { kPlaying, kPaused, kStill, kFinished, kError };
 
-    /// Selected file index in MediaFileList.
+    /// The media file to play, from the filesystem.
+    /// @guide The list holds the matching files under the filesystem root, sorted by name: up to 64 files, in folders up to six deep, each path under 128 characters. A file added or removed shows on the next rescan, and the selection follows its file.
     uint8_t fileIndex = 0;
-    /// Playback speed percentage (10..400).
+    /// Playback speed in percent of the file's own.
     uint16_t speed = 100;
-    /// True when playback repeats after reaching EOF.
+    /// Start again from the first frame after the last.
     bool loop = true;
-    /// True while playback is paused.
+    /// Hold the current frame.
     bool paused = false;
 
     /// Atomic mirror of `speed` read by the worker task.
@@ -190,6 +190,35 @@ public:
     void setPausedForTest(bool on) { knobs_.paused = on; knobs_.pausedAtom.store(on, std::memory_order_relaxed); }
 
 protected:
+    /// A matching file changed: the list is scanned again, here while no worker reads it, else at the prepare this asks for, which stops the worker first.
+    void onMediaFileChanged(PictureSourceHost& host, MediaFileList::MatchFn match) {
+        files_.markStale();
+        if (!host.owner().enabled()) return;
+        if (!host.workerRunning()) rescanIfStale(host, match);
+        host.requestServicePrepare();
+    }
+    /// Scan a stale list as the source opens, its worker stopped, and publish the file options again.
+    void rescanIfStale(PictureSourceHost& host, MediaFileList::MatchFn match) {
+        if (!files_.needsScan()) return;
+        files_.rescan(match, knobs_.fileIndex);
+        host.rebuildServiceControls();
+    }
+
+    /// Publish the file selector and the speed, loop and paused controls, the knobs every recorded source plays by.
+    void addPlaybackControls(ControlList& controls) {
+        static constexpr const char* kNone[] = {"none"};
+        if (files_.count() > 0 && files_.options()) {
+            controls.addSelect("file", knobs_.fileIndex, files_.options(), files_.count());
+        } else {
+            knobs_.fileIndex = 0;
+            controls.addSelect("file", knobs_.fileIndex, kNone, 1);
+        }
+        controls.setPersistLabel(static_cast<uint8_t>(controls.count() - 1));
+        controls.addControl("speed", knobs_.speed, 10, 400);
+        controls.addControl("loop", knobs_.loop);
+        controls.addControl("paused", knobs_.paused);
+    }
+
     /// Recursive sorted file list scanned for matching media extensions.
     MediaFileList files_;
     /// Monotonic playback clock for arithmetic frame timing and looping.
