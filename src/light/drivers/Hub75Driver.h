@@ -72,6 +72,9 @@ public:
     /// Bind every output to this driver, which they read their settings through.
     Hub75Driver() : pioOutput_(*this), gpioOutput_(*this) {
         setDefaultFixtureName("RGB");
+        const bool isPi = platform::machine() == platform::Machine::Pi5 ||
+                          platform::machine() == platform::Machine::PiGpio;
+        if (!isPi) panelsPerLane = 1;
         busOutput_.attach(this);
         if (Hub75Output* pio = asHub75Output(pioOutput_)) pio->attach(this);
         if (Hub75Output* gpio = asHub75Output(gpioOutput_)) gpio->attach(this);
@@ -89,7 +92,7 @@ public:
         return backendIndex_[peripheralSel_ < backendOptionCount_ ? peripheralSel_ : 0];
     }
 
-    /// The layer this driver reads its layout from, which the Pi output cuts into panels.
+    /// The layer this driver reads its layout from, which the output cuts into panels.
     Layer* drivenLayer() const override { return layer(); }
 
     /// A panel shows a level only as lit time, so brightness shortens the planes' windows rather than scaling values.
@@ -106,11 +109,11 @@ public:
     /// No window: the panels open at the layer's full size and take its lights in one pass.
     bool hasWindowControls() const override { return false; }
 
-    /// Publish the Pi's panel settings where a Pi can run, the output's wiring, the peripheral select, then the output's own controls, the output being the one the select names.
+    /// Publish the panel settings, the output's wiring, the peripheral select, then the output's own controls, the output being the one the select names.
     void defineDriverControls() override {
         buildBackendOptions();
         selectOutput();
-        if constexpr (platform::hasHub75Pio || platform::hasHub75Gpio) addPanelControls();
+        addPanelControls();
         output_->addWiringControls(controls_);
         controls_.addSelect("peripheral", peripheralSel_, backendOptions_, backendOptionCount_);
         output_->addControls(controls_);
@@ -155,7 +158,7 @@ public:
         // The output's box is fixed while it runs, so it is read here once and tick() reuses it.
         lights_ = output_->lights();
         // One whole frame of packed RGB: the output needs the frame, not one light at a time.
-        ensureWire(lights_ * 3);
+        ensureWire(lights_ * 3, WireRam::AboveFloor);
         if (!wire_) {
             setStatus("not enough memory for the correction buffer", Severity::Error);
             output_->close();
@@ -203,7 +206,7 @@ public:
         // A brightness change moves no buffer; a light scratch still missing retries at the same width.
         if (wireCap_ < frameBytes || rewired || lightScratchShort()) {
             if (parent()) parent()->quiesce();   // a resize frees the block the encode worker may be writing
-            ensureWire(frameBytes);
+            ensureWire(frameBytes, WireRam::AboveFloor);
             sizeLightScratch();
         }
         showStatus();   // the rebuild's verdicts take their place in the order
@@ -254,20 +257,19 @@ private:
         bitDepth = std::clamp(bitDepth, range.min, range.max);
     }
 
-    /// Add the Pi's panel and clock settings, hidden while another output runs: they stay bound, so a saved card keeps them.
+    /// Add the panel settings (shown on both bus and Pi outputs) and the Pi PIO's clock settings, hidden while another output runs so a saved card keeps them.
     void addPanelControls() {
-        const bool shown = output_->hwBlock() == LedHwBlock::PiHeader;
-        const bool clockShown = shown && selectedBackend() == platform::Hub75Backend::Pio;   // the PIO's clock and blanking: the GPIO output has its own timing controls
+        const bool isPi = output_->hwBlock() == LedHwBlock::PiHeader;
+        const bool clockShown = isPi && selectedBackend() == platform::Hub75Backend::Pio;   // the PIO's clock and blanking: the GPIO and bus outputs have their own timing controls
         controls_.addControl("rows", panelRows, 16, 64);      // 16 rows scan at 1/8, the fewest the engine drives; 64 is the panel the board is built for
-        controls_.setHidden(controls_.count() - 1, !shown);
         controls_.addControl("cols", panelCols, 16, 512);     // 16 is the narrowest panel; 512 by kPanelsPerLaneMax keeps the canvas width, 16,384, inside 16 bits
-        controls_.setHidden(controls_.count() - 1, !shown);
         controls_.addControl("panelsPerLane", panelsPerLane, 1, kPanelsPerLaneMax);
-        controls_.setHidden(controls_.count() - 1, !shown);
-        controls_.addControl("pixelClock", pixelClockKhz, 1000, 40000);   // 1 to 40 MHz: below 1 MHz the wall crawls, above 40 the divider bottoms out
-        controls_.setHidden(controls_.count() - 1, !clockShown);
-        controls_.addControl("latchBlank", latchBlankWords, 0, 8);   // extra dark words before each latch, for a panel that ghosts
-        controls_.setHidden(controls_.count() - 1, !clockShown);
+        if constexpr (platform::hasHub75Pio || platform::hasHub75Gpio) {
+            controls_.addControl("pixelClock", pixelClockKhz, 1000, 40000);   // 1 to 40 MHz: below 1 MHz the wall crawls, above 40 the divider bottoms out
+            controls_.setHidden(controls_.count() - 1, !clockShown);
+            controls_.addControl("latchBlank", latchBlankWords, 0, 8);   // extra dark words before each latch, for a panel that ghosts
+            controls_.setHidden(controls_.count() - 1, !clockShown);
+        }
     }
 
     /// Offer the backends the machine has, one case per machine: re-pointing by label, so a dropped backend cannot select another.

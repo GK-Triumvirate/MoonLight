@@ -215,6 +215,8 @@ add_executable(mm_tests
     unit/light/unit_MirrorModifier.cpp
     unit/light/unit_NoiseMeterEffect.cpp
     unit/light/unit_PaintBrushEffect.cpp
+    unit/light/unit_PlanesEffect.cpp
+    unit/light/unit_RainEffect.cpp
     unit/light/unit_PictureEffect.cpp
     unit/light/unit_PraxisEffect.cpp
     unit/light/unit_RandomEffect.cpp
@@ -335,6 +337,7 @@ add_executable(mm_tests
     unit/light/unit_ParallelLedDriver_pinexpander.cpp
     unit/light/unit_ParallelLedDriver_ring.cpp
     unit/light/unit_ParallelLedDriver_swap.cpp
+    unit/light/unit_SpiPeripheral.cpp
     unit/light/unit_RmtLedEncoder.cpp
     unit/light/unit_RmtLedDriver_lifecycle.cpp
     unit/light/unit_RmtLedDriver_pins.cpp

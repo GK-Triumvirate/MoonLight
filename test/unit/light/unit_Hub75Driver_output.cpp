@@ -153,6 +153,39 @@ TEST_CASE("Hub75Driver's status names the geometry, the scan, the depth and the 
     CHECK(std::string(w->driver.status()) == "16x32, 1/16 scan, 6-bit (LCD_CAM)");
 }
 
+TEST_CASE("A HUB75 frame takes the deepest bit depth whose planes fit the budget, none when even two planes exceed it") {
+    mm::Hub75Geometry g;
+    g.width = 16; g.height = 32; g.scanRate = 16; g.bitDepth = 6;   // 6336 bytes at 6-bit, 2560 at 5, 1024 at 2
+    CHECK(mm::hub75DepthFitting(g, SIZE_MAX) == 6);
+    CHECK(mm::hub75DepthFitting(g, 6336) == 6);
+    CHECK(mm::hub75DepthFitting(g, 6335) == 5);
+    CHECK(mm::hub75DepthFitting(g, 1024) == 2);
+    CHECK(mm::hub75DepthFitting(g, 1023) == 0);
+}
+
+TEST_CASE("Hub75Driver runs its panel shallower when the asked depth's frame leaves internal RAM below the floor, and says so") {
+    mm::PortGuard guard;
+    struct FreeInternal { explicit FreeInternal(size_t b) { mm::platform::setTestFreeInternalHeap(b); } ~FreeInternal() { mm::platform::setTestFreeInternalHeap(0); } };
+    {
+        // The host has no PSRAM, so the 1536-byte correction buffer stays internal too and the frame leaves room for it.
+        FreeInternal free(mm::platform::internalFreeFloor() + 1536 + 4000);   // room for 5-bit's 2560 bytes, short of 6-bit's 6336
+        auto w = std::make_unique<WiredDriver>();
+        CHECK(w->driver.severity() == mm::MoonModule::Severity::Warning);
+        CHECK(std::string(w->driver.status()) == "running 5-bit: 6-bit leaves too little internal RAM for WiFi and the web UI");
+    }
+    {
+        FreeInternal free(mm::platform::internalFreeFloor() + 4000);   // the same room, less the correction buffer: 2464 bytes, short of 5-bit
+        auto w = std::make_unique<WiredDriver>();
+        CHECK(std::string(w->driver.status()) == "running 4-bit: 6-bit leaves too little internal RAM for WiFi and the web UI");
+    }
+    {
+        FreeInternal free(mm::platform::internalFreeFloor() + 500);    // short of even 2-bit's 1024
+        auto w = std::make_unique<WiredDriver>();
+        CHECK(w->driver.severity() == mm::MoonModule::Severity::Error);
+        CHECK(std::string(w->driver.status()) == "16x32: internal RAM too short even at 2-bit");
+    }
+}
+
 TEST_CASE("Hub75Driver holds the peripheral block only while its bus runs") {
     mm::PortGuard guard;
     auto w = std::make_unique<WiredDriver>();   // applying its state opens the bus
@@ -171,7 +204,7 @@ TEST_CASE("Hub75Driver asks for a re-prepare on a change to the board, each of t
         CAPTURE(name);
         CHECK(d->affectsPrepare(name));
     }
-    for (const char* name : {"board", "peripheral", "scanRate", "bitDepth", "clockEdge"}) {
+    for (const char* name : {"rows", "cols", "panelsPerLane", "board", "peripheral", "scanRate", "bitDepth", "clockEdge"}) {
         CAPTURE(name);
         CHECK(d->affectsPrepare(name));
     }
@@ -298,6 +331,46 @@ TEST_CASE("Hub75Driver reads its output's lights once, in prepare(), and a frame
     CHECK(w->out.lightsCalls == 1);   // five frames later, still the prepare()'s one
     w->driver.onCorrectionChanged();
     CHECK(w->out.lightsCalls == 1);
+}
+
+// The correction buffer is the CPU's alone, so it leaves internal RAM to the panel's DMA frame once taking it would cross the floor: there it comes from the PSRAM-first heap, which this test refuses, so a refusal shows which heap was asked.
+TEST_CASE("Hub75Driver takes its correction buffer from internal RAM while the floor stays intact, and from PSRAM past it") {
+    struct Heap { ~Heap() { mm::platform::setTestFreeInternalHeap(0); mm::platform::setTestAllocRefusedFrom(0); } } heap;
+    {
+        auto w = std::make_unique<CountedDriver>();
+        w->out.count = 16u * 16u;
+        mm::platform::setTestAllocRefusedFrom(1);   // the PSRAM-first heap refuses every request
+        mm::platform::setTestFreeInternalHeap(mm::platform::internalFreeFloor() + 16u * 16u * 3u);   // room above the floor
+        w->driver.prepare();
+        CHECK(w->driver.severity() == mm::MoonModule::Severity::Status);
+        mm::platform::setTestAllocRefusedFrom(0);
+    }
+    {
+        auto w = std::make_unique<CountedDriver>();
+        w->out.count = 16u * 16u;
+        mm::platform::setTestAllocRefusedFrom(1);
+        mm::platform::setTestFreeInternalHeap(mm::platform::internalFreeFloor() + 100u);   // taking it would cross the floor
+        w->driver.prepare();
+        CHECK(std::string(w->driver.status()) == "not enough memory for the correction buffer");
+    }
+}
+
+namespace {
+// A driver whose correction scratch a test sizes directly, with each placement.
+struct WireProbe : mm::DriverBase {
+    using DriverBase::WireRam;
+    void setSourceBuffer(mm::Buffer* /*buf*/) override {}
+    bool take(size_t bytes, WireRam ram) { ensureWire(bytes, ram); const bool got = wire_ != nullptr; freeWire(); return got; }
+};
+}  // namespace
+
+TEST_CASE("A small scratch an interrupt reads stays in internal RAM below the floor, where a frame-sized one moves to PSRAM") {
+    struct Heap { ~Heap() { mm::platform::setTestFreeInternalHeap(0); mm::platform::setTestAllocRefusedFrom(0); } } heap;
+    WireProbe d;
+    mm::platform::setTestAllocRefusedFrom(1);   // the PSRAM-first heap refuses every request, so only internal RAM answers
+    mm::platform::setTestFreeInternalHeap(mm::platform::internalFreeFloor() + 100u);   // under the floor once 512 bytes are taken
+    CHECK(d.take(512, WireProbe::WireRam::Internal));          // the parallel driver's encode scratch: the ring refuses one in PSRAM
+    CHECK_FALSE(d.take(512, WireProbe::WireRam::AboveFloor));  // HUB75's frame: past the floor it goes to PSRAM, refused here
 }
 
 TEST_CASE("Hub75Driver reads its output's lights again on every prepare, and the next frame has the new length") {
@@ -578,3 +651,93 @@ TEST_CASE("Hub75Driver's memory readout counts the gained tables and the 16-bit 
     d.release();
     CHECK(d.dynamicBytes() == 0);
 }
+
+TEST_CASE("Hub75BusOutput drives two stacked 128x64 panels chained on one lane at 1/32 scan without a lane canvas") {
+    mm::PortGuard guard;
+    struct StackedRig {
+        mm::LayoutFace<mm::PanelsLayout> face;
+        mm::Buffer source;
+        mm::Hub75Driver driver;
+        ~StackedRig() { driver.release(); }
+    };
+    auto r = std::make_unique<StackedRig>();
+    r->face.layout.horizontalPanels = 1;
+    r->face.layout.verticalPanels = 2;
+    r->face.layout.panelWidth = 128;
+    r->face.layout.panelHeight = 64;
+    r->face.layout.snake = false;
+    r->face.build();
+    REQUIRE(r->source.allocate(128u * 128u, 3));
+    std::memset(r->source.data(), 0, 128u * 128u * 3);
+    r->driver.setLayer(&r->face.layer);
+    r->driver.setSourceBuffer(&r->source);
+    r->driver.defineControls();
+    r->driver.panelRows = 64;
+    r->driver.panelCols = 128;
+    r->driver.panelsPerLane = 2;
+    r->driver.scanSel = 2;   // 1/32 scan
+    mm::Correction correction;
+    mm::rebuildFromPreset(correction, 255, mm::PresetOrder::RGB);
+    r->driver.correctionForTest() = correction;
+    r->driver.applyState();
+    r->driver.prepare();
+
+    CHECK(r->driver.severity() == mm::MoonModule::Severity::Status);
+    CHECK(std::string(r->driver.status()) == "256x64, 1/32 scan, 6-bit (LCD_CAM)");
+    // No lane canvas copy: dynamicBytes holds only the single corrected frame (128x128x3).
+    CHECK(r->driver.dynamicBytes() == 128u * 128u * 3u);
+
+    // Paint panel 0 (0, 0) red and panel 1 (0, 0) green, then compare the wire frame with hub75Encode.
+    r->source.data()[0] = 255;
+    r->source.data()[128u * 64u * 3u + 1] = 255;
+    r->driver.tick();
+
+    size_t frameBytes = 0;
+    const uint8_t* wire = mm::platform::hub75TestFrame(&frameBytes);
+    REQUIRE(wire != nullptr);
+    mm::Hub75Geometry geo;
+    geo.width = 256; geo.height = 64; geo.scanRate = 32; geo.bitDepth = 6; geo.panelCols = 128;
+    std::vector<uint8_t> want(geo.frameBytes(), 0);
+    REQUIRE(frameBytes == want.size());
+    REQUIRE(mm::hub75Encode(r->source.data(), want.data(), geo) == want.size());
+    CHECK(std::memcmp(wire, want.data(), want.size()) == 0);
+}
+
+TEST_CASE("Hub75BusOutput checks panel fit when chained and warns on a snaked panel") {
+    mm::PortGuard guard;
+    struct PanelRig {
+        mm::LayoutFace<mm::PanelsLayout> face;
+        mm::Buffer source;
+        mm::Hub75Driver driver;
+        ~PanelRig() { driver.release(); }
+    };
+    auto openPanels = [](uint16_t across, uint16_t down, bool snake) {
+        auto r = std::make_unique<PanelRig>();
+        r->face.layout.horizontalPanels = across;
+        r->face.layout.verticalPanels = down;
+        r->face.layout.panelWidth = 16;
+        r->face.layout.panelHeight = 32;
+        r->face.layout.snake = snake;
+        r->face.build();
+        REQUIRE(r->source.allocate(static_cast<mm::nrOfLightsType>(across) * down * 16u * 32u, 3));
+        r->driver.setLayer(&r->face.layer);
+        r->driver.setSourceBuffer(&r->source);
+        r->driver.defineControls();
+        r->driver.panelRows = 32;
+        r->driver.panelCols = 16;
+        r->driver.panelsPerLane = 2;
+        r->driver.applyState();
+        return r;
+    };
+
+    // Too many panels for the ESP32's single lane: 4 panels in lanes of 2 needs 2 lanes.
+    auto tooMany = openPanels(2, 2, false);
+    CHECK(tooMany->driver.severity() == mm::MoonModule::Severity::Error);
+    CHECK(std::string(tooMany->driver.status()).find("ESP32 HUB75 board drives at most 1") != std::string::npos);
+
+    // Snaked panel warns via PanelWalk just as the Pi output does.
+    auto snaked = openPanels(1, 2, true);
+    CHECK(snaked->driver.severity() == mm::MoonModule::Severity::Warning);
+    CHECK(std::string(snaked->driver.status()).find("does not run in plain rows of 16") != std::string::npos);
+}
+

@@ -60,8 +60,8 @@ public:
         static constexpr const char* kFits[] = {"fit", "fill", "stretch"};
         static constexpr const char* kSamplings[] = {"point", "area"};
         refreshPictureOptions(/*preserveName=*/true);
-        const uint8_t optCount = pictureCount_ > 0 ? pictureCount_ : 1;
-        controls_.addSelect("picture", picture, pictureNames_, optCount);
+        publishedOptions_ = optionCount();
+        controls_.addSelect("picture", picture, pictureNames_, publishedOptions_);
         const uint8_t picIdx = static_cast<uint8_t>(controls_.count() - 1);
         controls_.setPersistLabel(picIdx);
         controls_.setHidden(picIdx, pictureCount_ <= 1);
@@ -86,9 +86,9 @@ public:
         if (pictureListChanged()) rebuildControls();
     }
 
-    /// Rebuild controls when Picture services are added or removed so the selector hides or shows automatically.
+    /// Rebuild controls when Picture services are added or removed so the selector offers each one and hides for a single one; the walk's prepare may have refreshed the options already, so the count the selector was published with is compared too.
     void onTreePrepared() override {
-        if (pictureListChanged()) rebuildControls();
+        if (pictureListChanged() || publishedOptions_ != optionCount()) rebuildControls();
     }
 
     /// The picture choice, placement, and sampling redraw or resize tables, so all re-prepare.
@@ -275,6 +275,11 @@ private:
         }
         copyPictureName(pictureNames_[picture]);
     }
+
+    uint8_t publishedOptions_ = 1;   ///< the option count the `picture` select was last published with
+
+    /// The options the `picture` select offers: one per Picture service, and one placeholder when there is none.
+    uint8_t optionCount() const { return pictureCount_ > 0 ? pictureCount_ : 1; }
 
     bool pictureListChanged() const {
         const uint8_t liveCount = PictureService::instanceCount();

@@ -29,6 +29,8 @@ public:
     bool       incYP            = true;
     /// Serpentine across the panel grid: alternate panel rows run in reverse.
     bool       snakeP           = false;
+    /// Rotate alternate panel passes 180 degrees for flipped chains.
+    bool       rotateP          = false;
 
     /// Each panel's width in lights.
     lengthType panelWidth  = 16;
@@ -52,6 +54,7 @@ public:
         controls_.addControl("X++P",  incXP);
         controls_.addControl("Y++P",  incYP);
         controls_.addControl("snakeP", snakeP);
+        controls_.addControl("rotateP", rotateP);
 
         // Each panel, the inner walk, its size clamped to what the coordinate type holds.
         controls_.addControl("panelWidth",  panelWidth,  1, 512);
@@ -90,14 +93,20 @@ public:
         panel.panelWidth = panelWidth;
         panel.panelHeight = panelHeight;
         panel.wiringOrder = wiringOrder;
-        panel.incX = incX;
-        panel.incY = incY;
         panel.snake = snake;
-        // Each cell of the grid walk places one whole panel at its tile.
-        struct Tiler { LightEmitter* e; const PanelLayout* panel; lengthType w, h; };
-        Tiler tiler{&e, &panel, panelWidth, panelHeight};
+        // Each cell of the grid walk places one whole panel at its tile; odd passes rotate 180 degrees when rotateP is set.
+        struct Tiler {
+            LightEmitter* e;
+            PanelLayout* panel;
+            lengthType w, h;
+            bool incX, incY, rotate, yx;
+        };
+        Tiler tiler{&e, &panel, panelWidth, panelHeight, incX, incY, rotateP, wiringOrderP == 1};
         grid.placeLights(CoordSink{[](void* c, nrOfLightsType, lengthType px, lengthType py, lengthType) {
             auto* t = static_cast<Tiler*>(c);
+            const bool flipped = t->rotate && (((t->yx ? px : py) & 1) != 0);
+            t->panel->incX = flipped ? !t->incX : t->incX;
+            t->panel->incY = flipped ? !t->incY : t->incY;
             t->e->place(*t->panel, static_cast<lengthType>(px * t->w), static_cast<lengthType>(py * t->h));
         }, nullptr, &tiler});
     }

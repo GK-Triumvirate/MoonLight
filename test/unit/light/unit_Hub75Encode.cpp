@@ -627,3 +627,55 @@ TEST_CASE("HUB75 encode: the hold words carry no color and no latch, are address
     CHECK((slot(out, geo.passWords() - 1) & (1u << kLayout.oe)) == 0);
     CHECK((slot(out, geo.passWords() - 1) & (1u << kLayout.r1)) != 0);
 }
+
+TEST_CASE("HUB75 encode: chained panel runs encode byte-for-byte identically to a placed lane canvas") {
+    // Two 128x64 panels chained on one lane at 1/32 scan (256x64 on the wire), input in panel-by-panel light order.
+    constexpr uint16_t kRows = 64, kCols = 128, kPanels = 2;
+    const size_t perPanel = static_cast<size_t>(kRows) * kCols;
+    std::vector<uint8_t> panelRgb(perPanel * kPanels * 3, 0);
+    std::vector<uint8_t> canvasRgb(perPanel * kPanels * 3, 0);
+    for (uint16_t p = 0; p < kPanels; p++) {
+        for (uint16_t y = 0; y < kRows; y++) {
+            for (uint16_t x = 0; x < kCols; x++) {
+                const uint8_t r = static_cast<uint8_t>((x * 2 + p * 71) & 0xFF);
+                const uint8_t g = static_cast<uint8_t>((y * 3 + p * 43) & 0xFF);
+                const uint8_t b = static_cast<uint8_t>(((x ^ y) + p * 19) & 0xFF);
+                const size_t src = (static_cast<size_t>(p) * perPanel + static_cast<size_t>(y) * kCols + x) * 3;
+                const size_t dst = (static_cast<size_t>(y) * (kCols * kPanels) + static_cast<size_t>(p) * kCols + x) * 3;
+                panelRgb[src] = canvasRgb[dst] = r;
+                panelRgb[src + 1] = canvasRgb[dst + 1] = g;
+                panelRgb[src + 2] = canvasRgb[dst + 2] = b;
+            }
+        }
+    }
+
+    mm::Hub75Geometry direct;
+    direct.width = kCols * kPanels; direct.height = kRows; direct.scanRate = 32; direct.bitDepth = 6; direct.panelCols = kCols;
+    mm::Hub75Geometry raster = direct;
+    raster.panelCols = 0;
+
+    std::vector<uint8_t> outDirect(direct.frameBytes(), 0);
+    std::vector<uint8_t> outRaster(raster.frameBytes(), 0);
+    REQUIRE(mm::hub75Encode(panelRgb.data(), outDirect.data(), direct) == outDirect.size());
+    REQUIRE(mm::hub75Encode(canvasRgb.data(), outRaster.data(), raster) == outRaster.size());
+    CHECK(outDirect == outRaster);
+
+    // Single-panel geometry encodes identically with panelCols == 0 and panelCols == width.
+    mm::Hub75Geometry single;
+    single.width = 64; single.height = 32; single.scanRate = 16; single.bitDepth = 6;
+    std::vector<uint8_t> singleRgb(64u * 32u * 3, 0x5A);
+    std::vector<uint8_t> outA(single.frameBytes(), 0), outB(single.frameBytes(), 0);
+    REQUIRE(mm::hub75Encode(singleRgb.data(), outA.data(), single) == outA.size());
+    single.panelCols = 64;
+    REQUIRE(mm::hub75Encode(singleRgb.data(), outB.data(), single) == outB.size());
+    CHECK(outA == outB);
+
+    // Non-dividing or wider panelCols is rejected.
+    mm::Hub75Geometry bad = direct;
+    bad.panelCols = 100;
+    CHECK_FALSE(bad.valid());
+    CHECK(mm::hub75Encode(panelRgb.data(), outDirect.data(), bad) == 0);
+    bad.panelCols = 512;
+    CHECK_FALSE(bad.valid());
+}
+
