@@ -251,8 +251,4 @@ void VideoSource::tick1s(PictureSourceHost& host) {
     if (active_) publishStatus(host);
 }
 
-void VideoSource::tick1s(PictureSourceHost& host) {
-    if (active_) publishStatus(host);
-}
-
 }  // namespace mm

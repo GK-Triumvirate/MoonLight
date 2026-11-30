@@ -10,7 +10,6 @@
 
 namespace mm {
 
-class ControlList;
 class MoonModule;
 
 /// Recursive sorted file list shared by local media PictureSources (GIF, Video).
