@@ -2020,6 +2020,7 @@ ListSource* HttpServerModule::resolveEditableList(platform::TcpConnection& conn,
                 return nullptr;
             }
             listMutationModule_ = mod;   // remembered so afterListMutation marks IT dirty (persistence)
+            listMutationControl_ = cs[i].name;   // stable descriptor name, checked by affectsPrepare
             return src;
         }
     }
@@ -2036,8 +2037,12 @@ void HttpServerModule::afterListMutation() {
         // Rebuild every module's controls: a list mutation can change what others present, such as a fixture profile adding to every driver's `fixture` Select, else a new option is unselectable.
         for (uint8_t i = 0; i < scheduler_->moduleCount(); i++)
             if (auto* m = scheduler_->module(i)) m->rebuildControls();
-        // Each module re-resolves what it reads from the list; not prepareTree(), which reinitializes every driver's output and blanks a strip for a tick.
-        if (listMutationModule_) scheduler_->notifyListChanged(*listMutationModule_);
+        // Each module re-resolves what it reads from the list; only lists whose module declares affectsPrepare (such as a layout) trigger the build sweep, keeping unrelated lists from blanking strips.
+        if (listMutationModule_) {
+            scheduler_->notifyListChanged(*listMutationModule_);
+            if (listMutationControl_ && listMutationModule_->affectsPrepare(listMutationControl_))
+                scheduler_->requestPrepareTree();
+        }
         // The rebuildControls() calls above fire the schema-changed hook, so connected clients re-read the schema without an explicit resync.
     }
 }

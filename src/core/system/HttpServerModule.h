@@ -932,6 +932,7 @@ private:
     ListSource* resolveEditableList(platform::TcpConnection& conn, const char* tail,
                                     uint32_t& outId, bool& outHasId);
     MoonModule* listMutationModule_ = nullptr;  // module whose list a CRUD op resolved to (for markDirty)
+    const char* listMutationControl_ = nullptr; // control name on listMutationModule_ (for affectsPrepare)
     void afterListMutation();
     void handleReboot(platform::TcpConnection& conn);
     void handleBootMoonBase(platform::TcpConnection& conn);

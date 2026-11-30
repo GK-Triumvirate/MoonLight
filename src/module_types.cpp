@@ -51,6 +51,7 @@
 #include "light/layouts/Rings241Layout.h"
 #include "light/layouts/SpiralLayout.h"
 #include "light/layouts/PanelsLayout.h"
+#include "light/layouts/PanelMapLayout.h"
 #include "light/layouts/HumanSizedCubeLayout.h"
 #include "light/layouts/TorontoBarGourdsLayout.h"
 #include "light/layouts/CarLightsLayout.h"
@@ -260,6 +261,7 @@ void mm::registerModuleTypes() {
     mm::ModuleFactory::registerType<mm::GridLayout>("GridLayout", "light/layouts.md#grid");
     mm::ModuleFactory::registerType<mm::GridBlacksLayout>("GridBlacksLayout", "light/layouts.md#gridblacks");
     mm::ModuleFactory::registerType<mm::PanelLayout>("PanelLayout", "light/layouts.md#panel");
+    mm::ModuleFactory::registerType<mm::PanelMapLayout>("PanelMapLayout", "light/layouts.md#panelmap");
     mm::ModuleFactory::registerType<mm::RingLayout>("RingLayout", "light/layouts.md#ring");
     mm::ModuleFactory::registerType<mm::Rings241Layout>("Rings241Layout", "light/layouts.md#rings241");
     mm::ModuleFactory::registerType<mm::SingleColumnLayout>("SingleColumnLayout", "light/layouts.md#singlecolumn");

@@ -629,6 +629,49 @@
    "doc": "light/layouts.md#panel",
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/layouts/PanelLayout.h"
   },
+  "PanelMapLayout": {
+   "line": "An arbitrary chain of matrix panels, each placed at its own pixel origin and rotated in 90-degree steps to fit into one wall.",
+   "summary": "Use this when panels do not sit in a regular grid or need per-panel 0, 90, 180 or 270 degree rotations. Every panel shares one native size and inner wiring, while the editable `panels` list sets the ribbon order, position and orientation of each panel.",
+   "controls": {
+    "panelWidth": {
+     "line": "Each panel's native width in lights (upright, before rotation)."
+    },
+    "panelHeight": {
+     "line": "Each panel's native height in lights (upright, before rotation)."
+    },
+    "wiringOrder": {
+     "line": "Which axis a panel walks first."
+    },
+    "X++": {
+     "line": "Whether a panel's x counts up."
+    },
+    "Y++": {
+     "line": "Whether its y counts up."
+    },
+    "snake": {
+     "line": "Serpentine inside each panel: alternate lines run in reverse."
+    },
+    "panels": {
+     "line": "The panels in physical chain order; drag rows to reorder the ribbon and expand a row to move or rotate it.",
+     "fields": {
+      "x": {
+       "line": "Left edge of this panel on the wall, in pixels."
+      },
+      "y": {
+       "line": "Top edge of this panel on the wall, in pixels."
+      },
+      "rotation": {
+       "line": "Clockwise rotation of this panel on the wall: 0, 90, 180 or 270 degrees."
+      }
+     }
+    }
+   },
+   "role": "layout",
+   "tags": "💫",
+   "dim": 2,
+   "doc": "light/layouts.md#panelmap",
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/layouts/PanelMapLayout.h"
+  },
   "RingLayout": {
    "line": "A ring of lights evenly spaced around a circle, or an arc of one.",
    "summary": "The lights start at `angleFirst` and span `rotation` degrees, a full turn drawing the whole circle. A center of its own places the ring anywhere, which is how CarLights and Rings241 build their lamps and discs from rings.",

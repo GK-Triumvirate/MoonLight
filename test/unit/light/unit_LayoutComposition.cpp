@@ -1,10 +1,12 @@
 /// @module RingLayout
-/// @also CarLightsLayout, Rings241Layout, SingleColumnLayout, TubesLayout, PanelLayout, PanelsLayout, GridLayout, GridBlacksLayout
+/// @also CarLightsLayout, Rings241Layout, SingleColumnLayout, TubesLayout, PanelLayout, PanelMapLayout, PanelsLayout, GridLayout, GridBlacksLayout
 
 #include "doctest.h"
+#include "light/drivers/Hub75Canvas.h"
 #include "light/layouts/CarLightsLayout.h"
 #include "light/layouts/GridBlacksLayout.h"
 #include "light/layouts/GridLayout.h"
+#include "light/layouts/PanelMapLayout.h"
 #include "light/layouts/PanelsLayout.h"
 #include "light/layouts/Rings241Layout.h"
 #include "light/layouts/TubesLayout.h"
@@ -181,6 +183,87 @@ TEST_CASE("PanelsLayout rotateP rotates every odd panel pass 180 degrees, walkin
     CHECK(h[12] == Light{7, 2, 0});
     CHECK(h[13] == Light{6, 2, 0});
     CHECK(h[23] == Light{4, 0, 0});
+}
+
+TEST_CASE("PanelMapLayout rotates each panel independently in 90-degree clockwise steps and satisfies PanelWalk") {
+    mm::PanelMapLayout map;
+    map.panelWidth = 4;
+    map.panelHeight = 2;
+    map.snake = false;
+    // Panel 0 (id=1): (0, 0), 0°  -> occupies [0..3] x [0..1]
+    uint32_t id1 = 0, id2 = 0, id3 = 0;
+    REQUIRE(map.addListRow(id1));   // auto-placed at (4, 0)
+    REQUIRE(map.setListRowField(id1, "rotation", "{\"value\":1}"));   // 90° CW -> occupies [4..5] x [0..3]
+    REQUIRE(map.addListRow(id2));   // auto-placed at (6, 0) using rotated footprint width = panelHeight (2)
+    REQUIRE(map.setListRowField(id2, "x", "{\"value\":0}"));
+    REQUIRE(map.setListRowField(id2, "y", "{\"value\":2}"));
+    REQUIRE(map.setListRowField(id2, "rotation", "{\"value\":2}"));   // 180° -> occupies [0..3] x [2..3]
+    REQUIRE(map.addListRow(id3));
+    REQUIRE(map.setListRowField(id3, "x", "{\"value\":6}"));
+    REQUIRE(map.setListRowField(id3, "y", "{\"value\":0}"));
+    REQUIRE(map.setListRowField(id3, "rotation", "{\"value\":3}"));   // 270° CW -> occupies [6..7] x [0..3]
+
+    const auto v = lightsOf(map);
+    REQUIRE(v.size() == 32);
+    CHECK(map.lightCount() == 32);
+    // Panel 0 (0°): top-left (0,0) -> (3,0), row 1 (0,1) -> (3,1)
+    CHECK(v[0] == Light{0, 0, 0});
+    CHECK(v[3] == Light{3, 0, 0});
+    CHECK(v[4] == Light{0, 1, 0});
+    // Panel 1 (90° CW at 4,0): local (0,0) -> (5,0), local (3,0) -> (5,3), local (0,1) -> (4,0)
+    CHECK(v[8]  == Light{5, 0, 0});
+    CHECK(v[11] == Light{5, 3, 0});
+    CHECK(v[12] == Light{4, 0, 0});
+    // Panel 2 (180° at 0,2): local (0,0) -> (3,3), local (3,0) -> (0,3), local (0,1) -> (3,2)
+    CHECK(v[16] == Light{3, 3, 0});
+    CHECK(v[19] == Light{0, 3, 0});
+    CHECK(v[20] == Light{3, 2, 0});
+    // Panel 3 (270° CW at 6,0): local (0,0) -> (6,3), local (3,0) -> (6,0), local (0,1) -> (7,3)
+    CHECK(v[24] == Light{6, 3, 0});
+    CHECK(v[27] == Light{6, 0, 0});
+    CHECK(v[28] == Light{7, 3, 0});
+
+    // HUB75 PanelWalk accepts all four rotations cleanly on the same chain.
+    mm::PanelWalk walk(map.panelHeight, map.panelWidth);
+    for (uint32_t i = 0; i < v.size(); i++) walk.light(i, v[i].x, v[i].y);
+    CHECK(walk.firstOffPanel() == mm::PanelWalk::kNone);
+}
+
+TEST_CASE("PanelMapLayout supports reorder, delete, bounds rejection, and JSON round-trip") {
+    mm::PanelMapLayout map;
+    map.panelWidth = 4;
+    map.panelHeight = 2;
+    uint32_t id2 = 0, id3 = 0;
+    REQUIRE(map.addListRow(id2));
+    REQUIRE(map.addListRow(id3));
+    CHECK(map.listRowCount() == 3);
+    // Bounds validation rejects out-of-range fields.
+    CHECK_FALSE(map.setListRowField(id2, "x", "{\"value\":-1}"));
+    CHECK_FALSE(map.setListRowField(id2, "x", "{\"value\":5000}"));
+    CHECK_FALSE(map.setListRowField(id2, "rotation", "{\"value\":4}"));
+    REQUIRE(map.setListRowField(id2, "x", "{\"value\":8}"));
+    REQUIRE(map.setListRowField(id2, "y", "{\"value\":4}"));
+    REQUIRE(map.setListRowField(id2, "rotation", "{\"value\":2}"));
+    // Reorder id3 ahead of id2, then delete row id=1.
+    REQUIRE(map.moveListRow(id3, 1));
+    REQUIRE(map.deleteListRow(1));
+    REQUIRE(map.listRowCount() == 2);
+
+    // Serialize saved rows and restore into a fresh PanelMapLayout.
+    mm::JsonSink sink;
+    sink.append("{\"panels\":[");
+    for (mm::ListRow r = 0; r < map.listRowCount(); r++) {
+        if (r) sink.append(",");
+        map.writeListRowSaved(sink, r);
+    }
+    sink.append("]}");
+
+    mm::PanelMapLayout restored;
+    restored.panelWidth = 4;
+    restored.panelHeight = 2;
+    REQUIRE(restored.restoreList(sink.data(), "panels"));
+    CHECK(restored.listRowCount() == 2);
+    CHECK(lightsOf(restored) == lightsOf(map));
 }
 
 
