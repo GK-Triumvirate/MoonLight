@@ -637,7 +637,7 @@
      "line": "Each panel's native width in lights (upright, before rotation)."
     },
     "panelHeight": {
-     "line": "Each panel's native height in lights (upright, before rotation)."
+     "line": "Each panel's height in lights (upright, before rotation)."
     },
     "wiringOrder": {
      "line": "Which axis a panel walks first."
@@ -650,6 +650,15 @@
     },
     "snake": {
      "line": "Serpentine inside each panel: alternate lines run in reverse."
+    },
+    "mirrorX": {
+     "line": "Flip the whole assembled wall left to right after placing every panel."
+    },
+    "mirrorY": {
+     "line": "Flip the whole assembled wall top to bottom after placing every panel."
+    },
+    "shape": {
+     "line": "Mask the assembled wall to a rectangle, an inscribed circle, or a full-span ellipse (corners stay dark gaps)."
     },
     "panels": {
      "line": "The panels in physical chain order; drag rows to reorder the ribbon and expand a row to move or rotate it.",

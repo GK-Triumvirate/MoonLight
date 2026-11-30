@@ -266,4 +266,52 @@ TEST_CASE("PanelMapLayout supports reorder, delete, bounds rejection, and JSON r
     CHECK(lightsOf(restored) == lightsOf(map));
 }
 
+TEST_CASE("PanelMapLayout mirrorX, mirrorY and circular/elliptical masks preserve PanelWalk and mark corners as gaps") {
+    // Stacked 2x (4x2) -> 4x4 square wall, matching stacked128.mll's controls at small scale.
+    mm::PanelMapLayout wall;
+    wall.panelWidth = 4;
+    wall.panelHeight = 2;
+    wall.snake = false;
+    uint32_t id2 = 0;
+    REQUIRE(wall.addListRow(id2));
+    REQUIRE(wall.setListRowField(id2, "x", "{\"value\":0}"));
+    REQUIRE(wall.setListRowField(id2, "y", "{\"value\":2}"));
+    wall.mirrorX = true;
+    wall.mirrorY = true;
+    CHECK_FALSE(wall.hasGaps());
+
+    const auto mirrored = lightsOf(wall);
+    REQUIRE(mirrored.size() == 16);
+    // Panel 0 (originally y=0..1, x=0..3) mirrors across 4x4 to (3,3) -> (0,3), then (3,2) -> (0,2).
+    CHECK(mirrored[0] == Light{3, 3, 0});
+    CHECK(mirrored[3] == Light{0, 3, 0});
+    CHECK(mirrored[4] == Light{3, 2, 0});
+    // Panel 1 (originally y=2..3, x=0..3) mirrors across 4x4 to (3,1) -> (0,1), then (3,0) -> (0,0).
+    CHECK(mirrored[8]  == Light{3, 1, 0});
+    CHECK(mirrored[15] == Light{0, 0, 0});
+    mm::PanelWalk walk(wall.panelHeight, wall.panelWidth);
+    for (uint32_t i = 0; i < mirrored.size(); i++) walk.light(i, mirrored[i].x, mirrored[i].y);
+    CHECK(walk.firstOffPanel() == mm::PanelWalk::kNone);
+
+    // Circle mask turns the four outer corners of the 4x4 wall into gaps while keeping the 12 inner pixels lit.
+    wall.shape = mm::PanelMapLayout::kShapeCircle;
+    CHECK(wall.hasGaps());
+    struct Tally { int lit = 0, gaps = 0; mm::PanelWalk walk{2, 4}; } tally;
+    wall.placeLights(mm::CoordSink{
+        [](void* c, mm::nrOfLightsType i, mm::lengthType x, mm::lengthType y, mm::lengthType) {
+            auto* t = static_cast<Tally*>(c);
+            t->lit++;
+            t->walk.light(i, x, y);
+        },
+        [](void* c, mm::nrOfLightsType i, mm::lengthType x, mm::lengthType y, mm::lengthType) {
+            auto* t = static_cast<Tally*>(c);
+            t->gaps++;
+            t->walk.light(i, x, y);
+        },
+        &tally});
+    CHECK(tally.lit == 12);
+    CHECK(tally.gaps == 4);
+    CHECK(tally.walk.firstOffPanel() == mm::PanelWalk::kNone);
+}
+
 
