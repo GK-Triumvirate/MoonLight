@@ -26,10 +26,14 @@ public:
     static constexpr uint8_t kRotationCount = 4;
     /// The labels a panel row's `rotation` select shows, in quarter-turn clockwise order.
     static constexpr const char* kRotationOptions[kRotationCount] = {"0°", "90°", "180°", "270°"};
+    /// The wall outline shapes `shape` selects from: full rectangle, inscribed circle, or full-span ellipse.
+    enum : uint8_t { kShapeRect, kShapeCircle, kShapeEllipse, kShapeCount };
+    /// The labels `shape` indexes; pixels outside a round mask become dark gaps while keeping ribbon order.
+    static constexpr const char* kShapeOptions[kShapeCount] = {"rectangle", "circle", "ellipse"};
 
     /// Each panel's native width in lights (upright, before rotation).
     lengthType panelWidth  = 16;
-    /// Each panel's native height in lights (upright, before rotation).
+    /// Each panel's height in lights (upright, before rotation).
     lengthType panelHeight = 16;
     /// Which axis a panel walks first.
     uint8_t    wiringOrder = 0;
@@ -39,6 +43,12 @@ public:
     bool       incY        = true;
     /// Serpentine inside each panel: alternate lines run in reverse.
     bool       snake       = false;
+    /// Flip the whole assembled wall left to right after placing every panel.
+    bool       mirrorX     = false;
+    /// Flip the whole assembled wall top to bottom after placing every panel.
+    bool       mirrorY     = false;
+    /// Mask the assembled wall to a rectangle, an inscribed circle, or a full-span ellipse (corners stay dark gaps).
+    uint8_t    shape       = kShapeRect;
 
     /// Start with one upright panel at the origin so a freshly added card already carries lights.
     PanelMapLayout() {
@@ -47,14 +57,17 @@ public:
         nextId_ = 2;
     }
 
-    /// The controls a user sets on the card: the shared panel geometry and the editable panel list.
+    /// The controls a user sets on the card: shared panel geometry, wall orientation/mask, and the editable panel list.
     void defineControls() override {
         controls_.addControl("panelWidth",  panelWidth,  1, 512);
         controls_.addControl("panelHeight", panelHeight, 1, 512);
         controls_.addSelect("wiringOrder",  wiringOrder, PanelLayout::kWiringOptions, PanelLayout::kWiringCount);
-        controls_.addControl("X++",   incX);
-        controls_.addControl("Y++",   incY);
-        controls_.addControl("snake", snake);
+        controls_.addControl("X++",     incX);
+        controls_.addControl("Y++",     incY);
+        controls_.addControl("snake",   snake);
+        controls_.addControl("mirrorX", mirrorX);
+        controls_.addControl("mirrorY", mirrorY);
+        controls_.addSelect("shape",    shape, kShapeOptions, kShapeCount);
         /// The panels in physical chain order; drag rows to reorder the ribbon and expand a row to move or rotate it.
         /// @field x Left edge of this panel on the wall, in pixels.
         /// @field y Top edge of this panel on the wall, in pixels.
@@ -66,6 +79,8 @@ public:
     const char* tags() const override { return "💫"; }
     /// How many axes this layout places lights on.
     Dim dimensions() const override { return Dim::D2; }
+    /// True when a circular or elliptical mask turns corner pixels into dark gaps.
+    bool hasGaps() const override { return shape != kShapeRect; }
 
     /// How many lights the configured panels place.
     nrOfLightsType lightCount() const override {
@@ -73,7 +88,7 @@ public:
         return clampedCount(static_cast<uint64_t>(count_) * perPanel);
     }
 
-    /// Emit every light's coordinate, walking each panel in list order through its own rotation and pixel origin.
+    /// Emit every light's coordinate, walking each panel in list order through its rotation, pixel origin, wall mirror and outline mask.
     void placeLights(const CoordSink& sink) const override {
         LightEmitter e{&sink, lightCount()};
         PanelLayout panel;
@@ -83,7 +98,9 @@ public:
         panel.incX = incX;
         panel.incY = incY;
         panel.snake = snake;
-        for (uint8_t i = 0; i < count_; i++) placePanel(e, panel, panels_[i]);
+        uint32_t wallW = 0, wallH = 0;
+        wallBounds(wallW, wallH);
+        for (uint8_t i = 0; i < count_; i++) placePanel(e, panel, panels_[i], wallW, wallH);
     }
 
     // --- ListSource: the editable panel chain --------------------------------------------------
@@ -213,14 +230,19 @@ private:
         uint8_t    rotation = 0;   ///< 0=0°, 1=90° CW, 2=180°, 3=270° CW
     };
 
-    /// Relay one panel's local lights through its clockwise rotation and pixel offset.
+    /// Relay one panel's local lights through its clockwise rotation, pixel offset, wall mirror and outline mask.
     struct Placer {
         LightEmitter* e;   ///< sink receiving rotated wall coordinates
         lengthType w;      ///< native panel width before rotation
         lengthType h;      ///< native panel height before rotation
         lengthType ox;     ///< panel bounding-box left edge on the wall
         lengthType oy;     ///< panel bounding-box top edge on the wall
+        uint32_t wallW;    ///< assembled wall width in pixels
+        uint32_t wallH;    ///< assembled wall height in pixels
         uint8_t rot;       ///< clockwise quarter-turn rotation (0..3)
+        bool mirrorX;      ///< flip final x across `wallW`
+        bool mirrorY;      ///< flip final y across `wallH`
+        uint8_t shape;     ///< outline mask (kShapeRect, kShapeCircle, kShapeEllipse)
     };
 
     /// Store `v` into `dst` when it falls inside `[0, kMaxOffset]`, returning false otherwise.
@@ -236,9 +258,35 @@ private:
         return static_cast<lengthType>(v > kMaxOffset ? kMaxOffset : v);
     }
 
-    /// Emit one panel's lights into `e` at its wall origin and clockwise rotation.
-    void placePanel(LightEmitter& e, const PanelLayout& panel, const Panel& slot) const {
-        Placer ctx{&e, panelWidth, panelHeight, slot.x, slot.y, slot.rotation};
+    /// Bounding width and height of the assembled panels in pixels.
+    void wallBounds(uint32_t& outW, uint32_t& outH) const {
+        outW = 0;
+        outH = 0;
+        for (uint8_t i = 0; i < count_; i++) {
+            const uint32_t pw = (panels_[i].rotation & 1) ? panelHeight : panelWidth;
+            const uint32_t ph = (panels_[i].rotation & 1) ? panelWidth : panelHeight;
+            if (panels_[i].x + pw > outW) outW = panels_[i].x + pw;
+            if (panels_[i].y + ph > outH) outH = panels_[i].y + ph;
+        }
+    }
+
+    /// Whether pixel `(wx, wy)` falls inside the active wall outline mask (`wallW` by `wallH`).
+    static bool insideShape(uint8_t mask, lengthType wx, lengthType wy, uint32_t wallW, uint32_t wallH) {
+        if (mask == kShapeRect || wallW == 0 || wallH == 0) return true;
+        const int64_t dx2 = static_cast<int64_t>(wx) * 2 + 1 - static_cast<int64_t>(wallW);
+        const int64_t dy2 = static_cast<int64_t>(wy) * 2 + 1 - static_cast<int64_t>(wallH);
+        if (mask == kShapeCircle) {
+            const int64_t d = static_cast<int64_t>(wallW < wallH ? wallW : wallH);
+            return dx2 * dx2 + dy2 * dy2 <= d * d;
+        }
+        const int64_t ww = static_cast<int64_t>(wallW) * wallW;
+        const int64_t hh = static_cast<int64_t>(wallH) * wallH;
+        return dx2 * dx2 * hh + dy2 * dy2 * ww <= ww * hh;
+    }
+
+    /// Emit one panel's lights into `e` at its wall origin, clockwise rotation, mirror and outline mask.
+    void placePanel(LightEmitter& e, const PanelLayout& panel, const Panel& slot, uint32_t wallW, uint32_t wallH) const {
+        Placer ctx{&e, panelWidth, panelHeight, slot.x, slot.y, wallW, wallH, slot.rotation, mirrorX, mirrorY, shape};
         panel.placeLights(CoordSink{[](void* c, nrOfLightsType, lengthType lx, lengthType ly, lengthType) {
             auto* p = static_cast<Placer*>(c);
             lengthType rx = lx, ry = ly;
@@ -248,7 +296,12 @@ private:
                 case 3: rx = ly; ry = static_cast<lengthType>(p->w - 1 - lx); break;
                 default: break;
             }
-            p->e->addLight(static_cast<lengthType>(p->ox + rx), static_cast<lengthType>(p->oy + ry), 0);
+            lengthType wx = static_cast<lengthType>(p->ox + rx);
+            lengthType wy = static_cast<lengthType>(p->oy + ry);
+            if (p->mirrorX && p->wallW > 0) wx = static_cast<lengthType>(p->wallW - 1 - wx);
+            if (p->mirrorY && p->wallH > 0) wy = static_cast<lengthType>(p->wallH - 1 - wy);
+            if (insideShape(p->shape, wx, wy, p->wallW, p->wallH)) p->e->addLight(wx, wy, 0);
+            else p->e->addGap(wx, wy, 0);
         }, nullptr, &ctx});
     }
 
