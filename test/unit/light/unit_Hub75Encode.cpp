@@ -679,3 +679,39 @@ TEST_CASE("HUB75 encode: chained panel runs encode byte-for-byte identically to 
     CHECK_FALSE(bad.valid());
 }
 
+TEST_CASE("HUB75 encode: chained multi-pair panels (1/16 scan 64-row) keep each panel's shift words contiguous") {
+    // Two 64x64 panels at 1/16 scan drive 2 pairs per address step (rows r, r+16, r+32, r+48) -> 128 contiguous shift words per panel.
+    constexpr uint16_t kRows = 64, kCols = 64, kPanels = 2;
+    const size_t perPanel = static_cast<size_t>(kRows) * kCols;
+    std::vector<uint8_t> panelRgb(perPanel * kPanels * 3, 0);
+    auto paint = [&](uint16_t p, uint16_t y, uint16_t x, uint8_t r, uint8_t g, uint8_t b) {
+        const size_t i = (static_cast<size_t>(p) * perPanel + static_cast<size_t>(y) * kCols + x) * 3;
+        panelRgb[i] = r; panelRgb[i + 1] = g; panelRgb[i + 2] = b;
+    };
+    // Distinct colors on scan row 0: panel 0 pair 0 (R1/R2), panel 0 pair 1 (G1/G2), panel 1 pair 0 (B1/B2), panel 1 pair 1 (R1+G1 / R2+G2).
+    paint(0, 0,  3, 0xFF, 0, 0);     paint(0, 32, 3, 0xFF, 0, 0);
+    paint(0, 16, 5, 0, 0xFF, 0);     paint(0, 48, 5, 0, 0xFF, 0);
+    paint(1, 0,  7, 0, 0, 0xFF);     paint(1, 32, 7, 0, 0, 0xFF);
+    paint(1, 16, 9, 0xFF, 0xFF, 0);  paint(1, 48, 9, 0xFF, 0xFF, 0);
+
+    mm::Hub75Geometry geo;
+    geo.width = kCols * kPanels; geo.height = kRows; geo.scanRate = 16; geo.bitDepth = 4; geo.panelCols = kCols;
+    std::vector<uint8_t> out(geo.frameBytes(), 0);
+    REQUIRE(mm::hub75Encode(panelRgb.data(), out.data(), geo) == out.size());
+
+    const uint16_t colorMask = static_cast<uint16_t>(
+        (1u << kLayout.r1) | (1u << kLayout.g1) | (1u << kLayout.b1) |
+        (1u << kLayout.r2) | (1u << kLayout.g2) | (1u << kLayout.b2));
+    const size_t h = geo.holdWords();
+    // Panel 0 occupies slots [h, h + 128): pair 0 at [h, h + 64), pair 1 at [h + 64, h + 128).
+    CHECK((slot(out, h + 3) & colorMask) == ((1u << kLayout.r1) | (1u << kLayout.r2)));
+    CHECK((slot(out, h + 64 + 5) & colorMask) == ((1u << kLayout.g1) | (1u << kLayout.g2)));
+    CHECK((slot(out, h + 64 + 7) & colorMask) == 0);   // panel 1's pair 0 must NOT land in panel 0's block
+    // Panel 1 occupies slots [h + 128, h + 256): pair 0 at [h + 128, h + 192), pair 1 at [h + 192, h + 256).
+    CHECK((slot(out, h + 128 + 7) & colorMask) == ((1u << kLayout.b1) | (1u << kLayout.b2)));
+    CHECK((slot(out, h + 192 + 9) & colorMask) == ((1u << kLayout.r1) | (1u << kLayout.g1) | (1u << kLayout.r2) | (1u << kLayout.g2)));
+    CHECK((slot(out, h + 128 + 5) & colorMask) == 0);  // panel 0's pair 1 must NOT land in panel 1's block
+    // Final word of the scan step still carries LAT with OE dark.
+    CHECK((slot(out, geo.passWords() - 1) & (1u << kLayout.lat)) != 0);
+    CHECK((slot(out, geo.passWords() - 1) & (1u << kLayout.oe)) == 0);
+}

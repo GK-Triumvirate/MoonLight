@@ -10,6 +10,7 @@
 namespace mm {
 
 /// An arbitrary chain of matrix panels, each placed at its own pixel origin and rotated in 90-degree steps to fit into one wall.
+/// @card PanelsLayout.gif
 ///
 /// Use this when panels do not sit in a regular grid or need per-panel 0, 90, 180 or 270 degree rotations. Every panel shares one native size and inner wiring, while the editable `panels` list sets the ribbon order, position and orientation of each panel.
 ///
@@ -43,11 +44,11 @@ public:
     bool       incY        = true;
     /// Serpentine inside each panel: alternate lines run in reverse.
     bool       snake       = false;
-    /// Flip the whole assembled wall left to right after placing every panel.
+    /// Flip the assembled wall left to right.
     bool       mirrorX     = false;
-    /// Flip the whole assembled wall top to bottom after placing every panel.
+    /// Flip the assembled wall top to bottom.
     bool       mirrorY     = false;
-    /// Mask the assembled wall to a rectangle, an inscribed circle, or a full-span ellipse (corners stay dark gaps).
+    /// Wall outline mask: rectangle, circle, or ellipse (corners stay dark).
     uint8_t    shape       = kShapeRect;
 
     /// Start with one upright panel at the origin so a freshly added card already carries lights.
@@ -61,14 +62,14 @@ public:
     void defineControls() override {
         controls_.addControl("panelWidth",  panelWidth,  1, 512);
         controls_.addControl("panelHeight", panelHeight, 1, 512);
+        controls_.addControl("mirrorX",     mirrorX);
+        controls_.addControl("mirrorY",     mirrorY);
+        controls_.addSelect("shape",        shape, kShapeOptions, kShapeCount);
         controls_.addSelect("wiringOrder",  wiringOrder, PanelLayout::kWiringOptions, PanelLayout::kWiringCount);
-        controls_.addControl("X++",     incX);
-        controls_.addControl("Y++",     incY);
-        controls_.addControl("snake",   snake);
-        controls_.addControl("mirrorX", mirrorX);
-        controls_.addControl("mirrorY", mirrorY);
-        controls_.addSelect("shape",    shape, kShapeOptions, kShapeCount);
-        /// The panels in physical chain order; drag rows to reorder the ribbon and expand a row to move or rotate it.
+        controls_.addControl("X++",         incX);
+        controls_.addControl("Y++",         incY);
+        controls_.addControl("snake",       snake);
+        /// Panels in physical ribbon order; drag to reorder or expand to edit.
         /// @field x Left edge of this panel on the wall, in pixels.
         /// @field y Top edge of this panel on the wall, in pixels.
         /// @field rotation Clockwise rotation of this panel on the wall: 0, 90, 180 or 270 degrees.
@@ -194,8 +195,8 @@ public:
     /// Edit one field (`x`, `y` or `rotation`) of one panel row.
     bool setListRowField(uint32_t id, const char* field, const char* valueJson) override {
         const int i = indexOf(id);
-        if (i < 0) return false;
-        const int v = mm::json::parseInt(valueJson, "value");
+        int v = 0;
+        if (i < 0 || !field || !readFieldInt(valueJson, v)) return false;
         if (std::strcmp(field, "x") == 0) return setCoord(panels_[i].x, v);
         if (std::strcmp(field, "y") == 0) return setCoord(panels_[i].y, v);
         if (std::strcmp(field, "rotation") != 0 || v < 0 || v >= kRotationCount) return false;
@@ -244,6 +245,18 @@ private:
         bool mirrorY;      ///< flip final y across `wallH`
         uint8_t shape;     ///< outline mask (kShapeRect, kShapeCircle, kShapeEllipse)
     };
+
+    /// Parse a required whole integer `"value"` from `valueJson`; false when absent, non-integer, or out of range.
+    static bool readFieldInt(const char* valueJson, int& out) {
+        if (!valueJson) return false;
+        mm::json::JsonDoc doc;
+        if (!mm::json::parse(valueJson, doc)) return false;
+        const mm::json::JsonNode* val = mm::json::member(doc, doc.node(doc.root), "value");
+        if (!val || val->type != mm::json::JsonType::Int || val->decimal) return false;
+        if (val->intValue < -32768 || val->intValue > 32767) return false;
+        out = static_cast<int>(val->intValue);
+        return true;
+    }
 
     /// Store `v` into `dst` when it falls inside `[0, kMaxOffset]`, returning false otherwise.
     static bool setCoord(lengthType& dst, int v) {

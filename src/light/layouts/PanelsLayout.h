@@ -93,21 +93,31 @@ public:
         panel.panelWidth = panelWidth;
         panel.panelHeight = panelHeight;
         panel.wiringOrder = wiringOrder;
+        panel.incX = incX;
+        panel.incY = incY;
         panel.snake = snake;
         // Each cell of the grid walk places one whole panel at its tile; odd passes rotate 180 degrees when rotateP is set.
         struct Tiler {
             LightEmitter* e;
-            PanelLayout* panel;
+            const PanelLayout* panel;
             lengthType w, h;
-            bool incX, incY, rotate, yx;
+            bool rotate, yx;
         };
-        Tiler tiler{&e, &panel, panelWidth, panelHeight, incX, incY, rotateP, wiringOrderP == 1};
+        Tiler tiler{&e, &panel, panelWidth, panelHeight, rotateP, wiringOrderP == 1};
         grid.placeLights(CoordSink{[](void* c, nrOfLightsType, lengthType px, lengthType py, lengthType) {
             auto* t = static_cast<Tiler*>(c);
-            const bool flipped = t->rotate && (((t->yx ? px : py) & 1) != 0);
-            t->panel->incX = flipped ? !t->incX : t->incX;
-            t->panel->incY = flipped ? !t->incY : t->incY;
-            t->e->place(*t->panel, static_cast<lengthType>(px * t->w), static_cast<lengthType>(py * t->h));
+            const lengthType ox = static_cast<lengthType>(px * t->w);
+            const lengthType oy = static_cast<lengthType>(py * t->h);
+            if (!t->rotate || (((t->yx ? px : py) & 1) == 0)) {
+                t->e->place(*t->panel, ox, oy);
+                return;
+            }
+            struct Rotator { LightEmitter* e; lengthType ox, oy, w, h; } rot{t->e, ox, oy, t->w, t->h};
+            t->panel->placeLights(CoordSink{[](void* rc, nrOfLightsType, lengthType lx, lengthType ly, lengthType lz) {
+                auto* r = static_cast<Rotator*>(rc);
+                r->e->addLight(static_cast<lengthType>(r->ox + (r->w - 1 - lx)),
+                               static_cast<lengthType>(r->oy + (r->h - 1 - ly)), lz);
+            }, nullptr, &rot});
         }, nullptr, &tiler});
     }
 

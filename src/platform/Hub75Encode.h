@@ -88,17 +88,19 @@ struct ScanPlan {
     size_t panelBytes;    ///< bytes per panel
 };
 
-/// Emit all shift words for scan row `r` across every pair and chained panel.
+/// Emit all shift words for scan row `r`, keeping each chained panel's row pairs contiguous on the wire.
 inline void encodeScanStep(const uint8_t* rgb, uint16_t r, const ScanPlan& plan, const RowWords& rw,
                            uint8_t* out, size_t& w) {
-    for (uint16_t pair = 0; pair < plan.pairs; pair++) {
-        // Pair p of step r is row r + p*scanRate, paired half a panel below.
-        const uint16_t upRow = static_cast<uint16_t>(r + pair * plan.scanRate);
-        const size_t upOff = static_cast<size_t>(upRow) * plan.rowBytes;
-        const size_t loOff = static_cast<size_t>(upRow + plan.pairSpan) * plan.rowBytes;
-        for (uint16_t p = 0; p < plan.panels; p++) {
-            const uint8_t* panelRgb = rgb + static_cast<size_t>(p) * plan.panelBytes;
-            const size_t base = plan.holdWords + static_cast<size_t>(pair) * plan.width + static_cast<size_t>(p) * plan.panelCols;
+    const size_t panelWords = static_cast<size_t>(plan.pairs) * plan.panelCols;
+    for (uint16_t p = 0; p < plan.panels; p++) {
+        const uint8_t* panelRgb = rgb + static_cast<size_t>(p) * plan.panelBytes;
+        const size_t panelBase = plan.holdWords + static_cast<size_t>(p) * panelWords;
+        for (uint16_t pair = 0; pair < plan.pairs; pair++) {
+            // Pair `pair` of step `r` is row `r + pair * scanRate`, paired half a panel below.
+            const uint16_t upRow = static_cast<uint16_t>(r + pair * plan.scanRate);
+            const size_t upOff = static_cast<size_t>(upRow) * plan.rowBytes;
+            const size_t loOff = static_cast<size_t>(upRow + plan.pairSpan) * plan.rowBytes;
+            const size_t base = panelBase + static_cast<size_t>(pair) * plan.panelCols;
             encodePanelRow(panelRgb + upOff, panelRgb + loOff, plan.panelCols, base, rw, out, w);
         }
     }

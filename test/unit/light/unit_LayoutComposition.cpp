@@ -185,6 +185,41 @@ TEST_CASE("PanelsLayout rotateP rotates every odd panel pass 180 degrees, walkin
     CHECK(h[23] == Light{4, 0, 0});
 }
 
+TEST_CASE("PanelsLayout rotateP rotates even-sized serpentine panels 180 degrees in both XY and YX wiring") {
+    // 4x2 panel with snake=true in XY: pass 1 must start at (3, 3) (rotated 180 deg of (0, 0)), not (0, 3) (mirrored).
+    mm::PanelsLayout xy;
+    xy.horizontalPanels = 1;
+    xy.verticalPanels = 2;
+    xy.panelWidth = 4;
+    xy.panelHeight = 2;
+    xy.wiringOrder = 0;
+    xy.snake = true;
+    xy.rotateP = true;
+    const auto v = lightsOf(xy);
+    REQUIRE(v.size() == 16);
+    CHECK(v[8] == Light{3, 3, 0});
+    for (size_t k = 0; k < 8; k++) {
+        CHECK(v[8 + k] == Light{static_cast<mm::lengthType>(3 - v[k].x), static_cast<mm::lengthType>(2 + (1 - v[k].y)), 0});
+    }
+
+    // 2x4 panel with snake=true in YX: pass 1 (x = 2..3) must be an exact 180-degree rotation of pass 0.
+    mm::PanelsLayout yx;
+    yx.horizontalPanels = 2;
+    yx.verticalPanels = 1;
+    yx.wiringOrderP = 1;
+    yx.panelWidth = 2;
+    yx.panelHeight = 4;
+    yx.wiringOrder = 1;
+    yx.snake = true;
+    yx.rotateP = true;
+    const auto h = lightsOf(yx);
+    REQUIRE(h.size() == 16);
+    CHECK(h[8] == Light{3, 3, 0});
+    for (size_t k = 0; k < 8; k++) {
+        CHECK(h[8 + k] == Light{static_cast<mm::lengthType>(2 + (1 - h[k].x)), static_cast<mm::lengthType>(3 - h[k].y), 0});
+    }
+}
+
 TEST_CASE("PanelMapLayout rotates each panel independently in 90-degree clockwise steps and satisfies PanelWalk") {
     mm::PanelMapLayout map;
     map.panelWidth = 4;
@@ -244,6 +279,14 @@ TEST_CASE("PanelMapLayout supports reorder, delete, bounds rejection, and JSON r
     REQUIRE(map.setListRowField(id2, "x", "{\"value\":8}"));
     REQUIRE(map.setListRowField(id2, "y", "{\"value\":4}"));
     REQUIRE(map.setListRowField(id2, "rotation", "{\"value\":2}"));
+    // Missing or non-integer values must fail without resetting saved x, y, or rotation to 0.
+    const auto beforeInvalid = lightsOf(map);
+    CHECK_FALSE(map.setListRowField(id2, "rotation", "{\"field\":\"rotation\"}"));
+    CHECK_FALSE(map.setListRowField(id2, "x", "{\"field\":\"x\",\"value\":null}"));
+    CHECK_FALSE(map.setListRowField(id2, "y", "{\"field\":\"y\",\"value\":\"bad\"}"));
+    CHECK_FALSE(map.setListRowField(id2, "rotation", "{\"field\":\"rotation\",\"value\":1.5}"));
+    CHECK_FALSE(map.setListRowField(id2, "rotation", "{\"field\":\"rotation\",\"value\":true}"));
+    CHECK(lightsOf(map) == beforeInvalid);
     // Reorder id3 ahead of id2, then delete row id=1.
     REQUIRE(map.moveListRow(id3, 1));
     REQUIRE(map.deleteListRow(1));
@@ -266,7 +309,30 @@ TEST_CASE("PanelMapLayout supports reorder, delete, bounds rejection, and JSON r
     CHECK(lightsOf(restored) == lightsOf(map));
 }
 
-TEST_CASE("PanelMapLayout mirrorX, mirrorY and circular/elliptical masks preserve PanelWalk and mark corners as gaps") {
+struct MaskTally {
+    int lit = 0;
+    int gaps = 0;
+    mm::PanelWalk walk;
+};
+
+static MaskTally tallyMask(const mm::PanelMapLayout& wall) {
+    MaskTally tally{0, 0, mm::PanelWalk(wall.panelHeight, wall.panelWidth)};
+    wall.placeLights(mm::CoordSink{
+        [](void* c, mm::nrOfLightsType i, mm::lengthType x, mm::lengthType y, mm::lengthType) {
+            auto* t = static_cast<MaskTally*>(c);
+            t->lit++;
+            t->walk.light(i, x, y);
+        },
+        [](void* c, mm::nrOfLightsType i, mm::lengthType x, mm::lengthType y, mm::lengthType) {
+            auto* t = static_cast<MaskTally*>(c);
+            t->gaps++;
+            t->walk.light(i, x, y);
+        },
+        &tally});
+    return tally;
+}
+
+TEST_CASE("PanelMapLayout mirrorX, mirrorY and circular mask preserve PanelWalk and mark corners as gaps") {
     // Stacked 2x (4x2) -> 4x4 square wall, matching stacked128.mll's controls at small scale.
     mm::PanelMapLayout wall;
     wall.panelWidth = 4;
@@ -296,22 +362,30 @@ TEST_CASE("PanelMapLayout mirrorX, mirrorY and circular/elliptical masks preserv
     // Circle mask turns the four outer corners of the 4x4 wall into gaps while keeping the 12 inner pixels lit.
     wall.shape = mm::PanelMapLayout::kShapeCircle;
     CHECK(wall.hasGaps());
-    struct Tally { int lit = 0, gaps = 0; mm::PanelWalk walk{2, 4}; } tally;
-    wall.placeLights(mm::CoordSink{
-        [](void* c, mm::nrOfLightsType i, mm::lengthType x, mm::lengthType y, mm::lengthType) {
-            auto* t = static_cast<Tally*>(c);
-            t->lit++;
-            t->walk.light(i, x, y);
-        },
-        [](void* c, mm::nrOfLightsType i, mm::lengthType x, mm::lengthType y, mm::lengthType) {
-            auto* t = static_cast<Tally*>(c);
-            t->gaps++;
-            t->walk.light(i, x, y);
-        },
-        &tally});
+    const auto tally = tallyMask(wall);
     CHECK(tally.lit == 12);
     CHECK(tally.gaps == 4);
     CHECK(tally.walk.firstOffPanel() == mm::PanelWalk::kNone);
 }
 
+TEST_CASE("PanelMapLayout circle and ellipse masks diverge on a non-square 8x4 wall") {
+    // One 8x4 panel distinguishes an inscribed circle (d=4 -> 12 lit) from a full-span ellipse (28 lit).
+    mm::PanelMapLayout wall;
+    wall.panelWidth = 8;
+    wall.panelHeight = 4;
+    wall.snake = false;
 
+    wall.shape = mm::PanelMapLayout::kShapeCircle;
+    CHECK(wall.hasGaps());
+    const auto circle = tallyMask(wall);
+    CHECK(circle.lit == 12);
+    CHECK(circle.gaps == 20);
+    CHECK(circle.walk.firstOffPanel() == mm::PanelWalk::kNone);
+
+    wall.shape = mm::PanelMapLayout::kShapeEllipse;
+    CHECK(wall.hasGaps());
+    const auto ellipse = tallyMask(wall);
+    CHECK(ellipse.lit == 28);
+    CHECK(ellipse.gaps == 4);
+    CHECK(ellipse.walk.firstOffPanel() == mm::PanelWalk::kNone);
+}

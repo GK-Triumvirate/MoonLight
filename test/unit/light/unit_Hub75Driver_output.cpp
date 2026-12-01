@@ -10,6 +10,7 @@
 #include "light/drivers/Correction.h"
 #include "correction_presets.h"   // rebuildFromPreset
 #include "light/drivers/Hub75Driver.h"
+#include "light/layouts/PanelMapLayout.h"
 #include "light/layers/Buffer.h"
 #include "platform/Hub75Bus.h"   // kHub75PortMaxBitDepth
 #include "platform/platform_heap.h"   // alloc
@@ -20,6 +21,7 @@
 #include <memory>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 namespace {
 
@@ -652,30 +654,38 @@ TEST_CASE("Hub75Driver's memory readout counts the gained tables and the 16-bit 
     CHECK(d.dynamicBytes() == 0);
 }
 
+namespace {
+template <typename LayoutT>
+struct BusRig {
+    mm::LayoutFace<LayoutT> face;
+    mm::Buffer source;
+    mm::Hub75Driver driver;
+    ~BusRig() { driver.release(); }
+
+    void attach(mm::nrOfLightsType lights, uint8_t rows, uint16_t cols, uint8_t perLane, uint8_t scanSel = 1) {
+        face.build();
+        REQUIRE(source.allocate(lights, 3));
+        std::memset(source.data(), 0, static_cast<size_t>(lights) * 3);
+        driver.setLayer(&face.layer);
+        driver.setSourceBuffer(&source);
+        driver.defineControls();
+        driver.panelRows = rows;
+        driver.panelCols = cols;
+        driver.panelsPerLane = perLane;
+        driver.scanSel = scanSel;
+    }
+};
+}  // namespace
+
 TEST_CASE("Hub75BusOutput drives two stacked 128x64 panels chained on one lane at 1/32 scan without a lane canvas") {
     mm::PortGuard guard;
-    struct StackedRig {
-        mm::LayoutFace<mm::PanelsLayout> face;
-        mm::Buffer source;
-        mm::Hub75Driver driver;
-        ~StackedRig() { driver.release(); }
-    };
-    auto r = std::make_unique<StackedRig>();
+    auto r = std::make_unique<BusRig<mm::PanelsLayout>>();
     r->face.layout.horizontalPanels = 1;
     r->face.layout.verticalPanels = 2;
     r->face.layout.panelWidth = 128;
     r->face.layout.panelHeight = 64;
     r->face.layout.snake = false;
-    r->face.build();
-    REQUIRE(r->source.allocate(128u * 128u, 3));
-    std::memset(r->source.data(), 0, 128u * 128u * 3);
-    r->driver.setLayer(&r->face.layer);
-    r->driver.setSourceBuffer(&r->source);
-    r->driver.defineControls();
-    r->driver.panelRows = 64;
-    r->driver.panelCols = 128;
-    r->driver.panelsPerLane = 2;
-    r->driver.scanSel = 2;   // 1/32 scan
+    r->attach(128u * 128u, 64, 128, 2, 2);   // 1/32 scan
     mm::Correction correction;
     mm::rebuildFromPreset(correction, 255, mm::PresetOrder::RGB);
     r->driver.correctionForTest() = correction;
@@ -705,27 +715,14 @@ TEST_CASE("Hub75BusOutput drives two stacked 128x64 panels chained on one lane a
 
 TEST_CASE("Hub75BusOutput checks panel fit when chained and warns on a snaked panel") {
     mm::PortGuard guard;
-    struct PanelRig {
-        mm::LayoutFace<mm::PanelsLayout> face;
-        mm::Buffer source;
-        mm::Hub75Driver driver;
-        ~PanelRig() { driver.release(); }
-    };
     auto openPanels = [](uint16_t across, uint16_t down, bool snake) {
-        auto r = std::make_unique<PanelRig>();
+        auto r = std::make_unique<BusRig<mm::PanelsLayout>>();
         r->face.layout.horizontalPanels = across;
         r->face.layout.verticalPanels = down;
         r->face.layout.panelWidth = 16;
         r->face.layout.panelHeight = 32;
         r->face.layout.snake = snake;
-        r->face.build();
-        REQUIRE(r->source.allocate(static_cast<mm::nrOfLightsType>(across) * down * 16u * 32u, 3));
-        r->driver.setLayer(&r->face.layer);
-        r->driver.setSourceBuffer(&r->source);
-        r->driver.defineControls();
-        r->driver.panelRows = 32;
-        r->driver.panelCols = 16;
-        r->driver.panelsPerLane = 2;
+        r->attach(static_cast<mm::nrOfLightsType>(across) * down * 16u * 32u, 32, 16, 2);
         r->driver.applyState();
         return r;
     };
@@ -741,3 +738,18 @@ TEST_CASE("Hub75BusOutput checks panel fit when chained and warns on a snaked pa
     CHECK(std::string(snaked->driver.status()).find("does not run in plain rows of 16") != std::string::npos);
 }
 
+TEST_CASE("Hub75BusOutput uses native panel dimensions for a single 90-degree rotated rectangular panel") {
+    mm::PortGuard guard;
+    auto r = std::make_unique<BusRig<mm::PanelMapLayout>>();
+    // A native 128x64 panel rotated 90 deg CW in PanelMapLayout has a 64x128 wall box but 128x64 wire geometry.
+    r->face.layout.panelWidth = 128;
+    r->face.layout.panelHeight = 64;
+    r->face.layout.snake = false;
+    REQUIRE(r->face.layout.setListRowField(1, "rotation", "{\"value\":1}"));
+    r->attach(128u * 64u, 64, 128, 1, 2);   // 1/32 scan
+    r->driver.applyState();
+    r->driver.prepare();
+
+    CHECK(r->driver.severity() == mm::MoonModule::Severity::Status);
+    CHECK(std::string(r->driver.status()) == "128x64, 1/32 scan, 6-bit (LCD_CAM)");
+}

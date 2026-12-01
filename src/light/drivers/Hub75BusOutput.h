@@ -246,10 +246,22 @@ private:
         appendFitWarnings(t, chained ? layoutLights : static_cast<uint32_t>(lights()), lights(), geo_.height, panelCols);
     }
 
-    /// The bit-plane geometry for a layout of `width` by `height`, or the chained lane when `panelsPerLane > 1`.
+    /// Whether to drive native panel dimensions (`panelCols` by `panelRows`) rather than the layout box `(width, height)`.
+    bool useExplicitGeometry(uint16_t width, uint16_t height) const {
+        if (owner_->panelsPerLane > 1) return true;
+        const uint32_t perPanel = static_cast<uint32_t>(owner_->panelRows) * owner_->panelCols;
+        if (perPanel == 0) return false;
+        const uint32_t layoutLights = layer() ? layer()->physicalLightCount() : static_cast<uint32_t>(width) * height;
+        if (layoutLights != perPanel) return false;
+        const bool rotated = width == owner_->panelRows && height == owner_->panelCols &&
+                             owner_->panelCols != owner_->panelRows;
+        return rotated || static_cast<uint32_t>(width) * height != layoutLights;
+    }
+
+    /// The bit-plane geometry for a layout of `width` by `height`, or the explicit panel geometry when chained, rotated, or offset.
     Hub75Geometry geometry(uint16_t width, uint16_t height) const {
         Hub75Geometry g;
-        if (owner_->panelsPerLane > 1) {
+        if (useExplicitGeometry(width, height)) {
             const uint32_t chainW = static_cast<uint32_t>(owner_->panelCols) * owner_->panelsPerLane;
             g.width = chainW <= 0xFFFFu ? static_cast<uint16_t>(chainW) : 0;
             g.height = owner_->panelRows;
