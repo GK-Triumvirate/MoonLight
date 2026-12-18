@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+**Mandatory for physical designs:** A small representative coupon must pass on the real mating hardware before every major print. See the [mandatory physical fit coupon rule](AGENTS.md#mandatory-physical-fit-coupon-before-every-major-print).
+
 The rules that bind every change. What the system is: [README.md](README.md). How it is shaped: [the architecture](docs/explanation/architecture/index.md). How code is written: [coding-standards.md](docs/contributing/coding-standards.md). How prose is written: [documentation-standards.md](docs/contributing/documentation-standards.md).
 
 A high-performance system driving large LED installations and DMX fixtures. One source tree drives ESP32, Teensy, Raspberry Pi, macOS, Windows, Linux and Android.
